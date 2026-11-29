@@ -34,11 +34,16 @@ subcarpeta) para tener también sus recortes.
 
 ### Calles y norte
 
-En un REP u otra mensura está el set de datos, que ya trae esa información: compará las calles (nombre y de qué lado
-quedan) y el norte con sus croquis (miralos en las imágenes) y **no consultes IDESF**.
+**En la ciudad de Santa Fe** (nomenclatura que empieza con 10 11) controlá siempre las calles contra la Municipalidad,
+sea VEP, REP u otra mensura: su mapa suele estar más al día que Catastro y tiene la numeración. Corré `ubicar.py` y
+mirá el domicilio en el geoportal (más abajo).
 
-En un VEP no se descarga el set de datos: ahí ubicá la parcela en IDESF con la nomenclatura del folio o con la partida
-(hacé lo mismo en otro plano solo si falta el set o el usuario lo pide):
+**Fuera de la ciudad de Santa Fe**, en un REP u otra mensura está el set de datos, que ya trae esa información: compará
+las calles (nombre y de qué lado quedan) y el norte con sus croquis (miralos en las imágenes) y **no consultes IDESF**.
+En un VEP no se descarga el set de datos: ahí ubicá la parcela con la nomenclatura del folio o con la partida (hacé lo
+mismo en otro plano solo si falta el set o el usuario lo pide).
+
+El ayudante:
 
 ```
 python -I -X utf8 .claude/skills/revisar-plano/ubicar.py <carpeta_temporal> <folio.pdf | "10 11 03 0018 00065" | partida de 16 dígitos>
@@ -48,10 +53,12 @@ Con la partida consulta primero el SCIT y muestra la ubicación, la superficie y
 (número, año, manzana y lote). Si el usuario solo pide las calles o la ubicación de una partida, corré esto y
 respondé con las calles de cada lado (miralas en las imágenes), sin hacer el resto de la revisión.
 
-Al servidor de la provincia solo se le envía la nomenclatura o la partida (después, las coordenadas que él mismo
-devuelve). Genera
+En Santa Fe ciudad muestra primero la calle de cada lado y el padrón según la Municipalidad, y genera `municipal.png`
+(parcelas y calles, norte arriba, la parcela en rojo). A cada servidor solo se le envía la nomenclatura o la partida
+(después, las coordenadas que él mismo devuelve). De la provincia genera
 `croquis.png` (parcelas y calles con el norte hacia arriba, la parcela en rojo) y `calles.png` (zona más amplia, con
-todos los nombres), y muestra el azimut de cada lado de la parcela. Miralos y compará:
+todos los nombres), y muestra el azimut de cada lado de la parcela. Miralos (en Santa Fe ciudad, primero
+`municipal.png`) y compará:
 
 - **Calles:** nombre de cada una, de qué lado de la parcela queda y la numeración contra la ubicación del plano. Una
   calle que falta, cambiada de lado o con otro nombre es un hallazgo. Las capas pueden abreviar o escribir distinto
@@ -61,12 +68,24 @@ todos los nombres), y muestra el azimut de cada lado de la parcela. Miralos y co
   (`page.get_drawings()` de pymupdf) o la imagen. Los azimuts son aproximados: marcá el norte solo si la diferencia
   pasa los 10°, y decí los dos valores.
 
-Si una calle sale solo con la numeración, no le inventes el nombre: la ubicación que da el SCIT suele nombrar la del
-frente; las demás quedan para confirmar con el antecedente.
+**Domicilio municipal (Santa Fe ciudad):** en el navegador integrado abrí
+`https://geo.santafeciudad.gov.ar/geo/catastral/gestioncatastral/inicio`, escribí la partida (16 dígitos) en el
+buscador, elegí la sugerencia «partida», hacé clic en la parcela marcada si no aparece la ficha y leela con
+`get_page_text`: padrón, nomenclatura municipal, plano y **Domic.** (calle y número). Esa página no responde a pedidos
+por script: usá el navegador. Compará la calle y el número del plano y del FAC con ese domicilio.
 
-El mapa no da anchos de calle. En parcelas rurales o muy grandes puede no dibujar la parcela (el rectángulo rojo es
-solo su envolvente) y no hay azimuts. Si IDESF no responde, seguí la revisión y avisalo al final. Decile al usuario la
-ruta de `croquis.png`.
+**Si los nombres difieren:** en Santa Fe ciudad la referencia es la Municipalidad. Si el SCIT, el folio, el set, el
+plano o la chapa de la foto dicen otra cosa, avisalo como hallazgo a verificar, con cada nombre y de dónde sale; no lo
+calles porque coincida con Catastro. En un VEP se mantiene el nombre del antecedente y el "(HOY …)" tiene que ser el
+actual de la Municipalidad.
+
+Si una calle sale sin nombre (solo numeración, o un pasaje interno sin eje en el mapa municipal), no le inventes
+uno: queda para confirmar con el antecedente. Fuera de la ciudad, la ubicación que da el SCIT suele nombrar la del
+frente.
+
+Los mapas no dan anchos de calle. En parcelas rurales o muy grandes IDESF puede no dibujar la parcela (el rectángulo
+rojo es solo su envolvente) y no hay azimuts. Si un servidor no responde, seguí la revisión y avisalo al final. Decile
+al usuario la ruta de `municipal.png` o, fuera de la ciudad, de `croquis.png`.
 
 ## 3. Aplicar el criterio
 
@@ -85,9 +104,10 @@ que se ven solo en el arranque o en una esquina (esto NO en los VEP); (2) espeso
 indicados en el croquis de integración de títulos; (6) respaldo de lo que se afirma en observaciones (declaratoria de
 herederos, escritura adjunta o con su dato de inscripción).
 
-**Nombres de calle:** vale la grafía del SCIT (cartografía, folio o set de datos). No marques como tipeo un nombre que
-puede venir de ahí aunque la persona homenajeada se escriba distinto (ej. "ZASPE" en Santa Fe es correcto); si no lo
-podés comprobar, preguntalo en vez de darlo por error.
+**Nombres de calle:** valen las grafías oficiales (Municipalidad de Santa Fe en la ciudad; SCIT en cartografía, folio
+o set de datos). No marques como tipeo un nombre que puede venir de ahí aunque la persona homenajeada se escriba
+distinto (ej. "ZASPE" en Santa Fe es correcto), ni una abreviatura distinta ("CNGO. J. VIÑAS" / "DR JACINTO VINAS");
+si no lo podés comprobar, preguntalo en vez de darlo por error.
 
 **Norte:** todo plano, también un VEP, tiene que tener el norte indicado en el dibujo. Miralo en la imagen (no sale en
 el texto); si no está, es un faltante.
@@ -178,5 +198,6 @@ Encierra en rojo cada dato con el número del hallazgo y agrega una hoja con las
 (varios lotes) o un FAC, un PDF por documento con sus propios hallazgos. Decile al usuario la ruta completa del PDF; no lo copies a
 la carpeta del cliente sin que lo pida. Si algún texto no se ubicó, avisalo.
 
-No modifiques ningún archivo del proyecto al revisar. No copies datos de clientes fuera de esta conversación (la única
-consulta externa es la de `ubicar.py` a la provincia, con la nomenclatura o la partida).
+No modifiques ningún archivo del proyecto al revisar. No copies datos de clientes fuera de esta conversación (las únicas
+consultas externas son las de `ubicar.py` a la provincia y a la Municipalidad de Santa Fe, con la nomenclatura o la
+partida, y la búsqueda de la partida en el geoportal municipal).

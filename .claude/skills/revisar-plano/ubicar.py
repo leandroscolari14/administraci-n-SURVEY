@@ -8,10 +8,14 @@ La nomenclatura es distrito(4) + sección(2) + manzana(4) + parcela(5), 15 dígi
 (ej. "00-00-00 000000/0000"): con ella se consulta primero el SCIT, que da la parcela,
 la ubicación y el plano. Al servidor de la provincia solo se le envía ese dato.
 
+En la ciudad de Santa Fe (distrito 1011) consulta además el mapa público de la Municipalidad, que
+suele estar más al día que Catastro: le envía la nomenclatura (después, coordenadas que él devuelve).
+
 Genera:
-    croquis.png  parcelas (la buscada en rojo) con nombres y numeración de calles
-    calles.png   la misma zona más amplia, solo manzanas y nombres de calles
-y muestra la ubicación y el azimut de cada lado de la parcela, para controlar el norte.
+    municipal.png  (solo Santa Fe ciudad) parcelas y calles según la Municipalidad
+    croquis.png    parcelas (la buscada en rojo) con nombres y numeración de calles, según la provincia
+    calles.png     la misma zona más amplia, solo manzanas y nombres de calles
+y muestra la calle de cada lado y el azimut de cada lado de la parcela, para controlar el norte.
 """
 import html
 import http.cookiejar
@@ -33,6 +37,9 @@ PAGINA = "https://www.santafe.gob.ar/idesf/buscadorparcela/web/index.php?MAPA_IN
 BUSCADOR = "https://www.santafe.gob.ar/idesf/buscadorparcela/web/proxyPTRxml.php"
 WMS = "https://aswe.santafe.gov.ar/idesf/publico-wms"
 AGENTE = {"User-Agent": "Mozilla/5.0 revisar-plano"}
+MUNI_WFS = "https://geoservicios.santafeciudad.gov.ar/geoserver/publico/wfs"
+SANTA_FE_CIUDAD = "1011"   # departamento 10, distrito 11
+LADOS = ("norte", "este", "sur", "oeste")
 GRIS = (218, 219, 219)   # relleno de las parcelas en la capa scit_parcelas
 MPP_PARCELAS = 0.2       # metros por píxel: con más de ~0,25 el servidor no dibuja las parcelas
 MAX_PX = 2000
@@ -215,11 +222,131 @@ def dibujar_norte(img):
     d.text((X, Y + 100), "N", font=fuente, fill="black", anchor="ma")
 
 
+def pedir_municipio(capa, filtro):
+    q = urllib.parse.urlencode({
+        "service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": f"publico:{capa}",
+        "outputFormat": "application/json", "srsName": "EPSG:22185", "cql_filter": filtro,
+    })
+    pedido = urllib.request.Request(f"{MUNI_WFS}?{q}", headers=AGENTE)
+    return json.loads(urllib.request.urlopen(pedido, timeout=60).read())["features"]
+
+
+def trazos(geom):
+    """Líneas de una geometría: los tramos de un eje o el contorno exterior de cada polígono."""
+    tipo, c = geom["type"], geom["coordinates"]
+    if tipo == "LineString":
+        return [c]
+    if tipo == "MultiLineString":
+        return c
+    return [p[0] for p in (c if tipo == "MultiPolygon" else [c])]
+
+
+def calles_por_lado(vertices, ejes):
+    """Para cada lado, el eje más cercano que pasa por delante de la parcela (no el que termina antes)."""
+    cx = sum(x for x, _ in vertices) / len(vertices)
+    cy = sum(y for _, y in vertices) / len(vertices)
+    res = {}
+    for nombre, linea in ejes:
+        for (x1, y1), (x2, y2) in zip(linea, linea[1:]):
+            dx, dy = x2 - x1, y2 - y1
+            largo = math.hypot(dx, dy)
+            if not largo:
+                continue
+            t = ((cx - x1) * dx + (cy - y1) * dy) / largo ** 2
+            if not -5 / largo <= t <= 1 + 5 / largo:
+                continue
+            px, py = x1 + t * dx, y1 + t * dy
+            dist = math.hypot(px - cx, py - cy)
+            rumbo = math.degrees(math.atan2(px - cx, py - cy)) % 360
+            lado = LADOS[int((rumbo + 45) % 360 // 90)]
+            if dist < 250 and dist < res.get(lado, (None, 1e9))[1]:
+                # frente: algún vértice de la parcela queda a menos de media calle del eje
+                cerca = min(abs((x - x1) * dy - (y - y1) * dx) / largo for x, y in vertices)
+                res[lado] = (nombre, dist, cerca < 16)
+    return res
+
+
+def croquis_municipal(ruta, parcela, parcelas, ejes, cx, cy, lado, px=1500):
+    def p(punto):
+        return ((punto[0] - cx) * px / lado + px / 2, px / 2 - (punto[1] - cy) * px / lado)
+
+    img = Image.new("RGB", (px, px), "white")
+    d = ImageDraw.Draw(img)
+    for f in parcelas:
+        for anillo in trazos(f["geometry"]):
+            d.polygon([p(v) for v in anillo], fill=GRIS, outline=(196, 170, 120))
+    for anillo in trazos(parcela["geometry"]):
+        d.polygon([p(v) for v in anillo], fill=(255, 140, 140), outline=(200, 0, 0))
+    try:
+        fuente = ImageFont.truetype("arialbd.ttf", 26)
+    except OSError:
+        fuente = ImageFont.load_default()
+    rotulos = {}   # nombre -> (distancia al centro, punto, ángulo): un rótulo por calle, lo más cerca de la parcela
+    for nombre, linea in ejes:
+        for a, b in zip(linea, linea[1:]):
+            largo = math.hypot(b[0] - a[0], b[1] - a[1])
+            angulo = (math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) + 89) % 180 - 89
+            for i in range(int(largo // 4) + 1):
+                t = i * 4 / largo if largo else 0
+                q = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+                x, y = p(q)
+                dist = math.hypot(q[0] - cx, q[1] - cy)
+                if 120 < x < px - 120 and 120 < y < px - 120 and dist < rotulos.get(nombre, (1e9,))[0]:
+                    rotulos[nombre] = (dist, (x, y), angulo)
+    for nombre, (_, (x, y), angulo) in rotulos.items():
+        caja = fuente.getbbox(nombre)
+        texto = Image.new("RGBA", (caja[2] + 12, caja[3] + 10), (0, 0, 0, 0))
+        ImageDraw.Draw(texto).text((6, 5), nombre, font=fuente, fill="black", stroke_width=4, stroke_fill="white")
+        texto = texto.rotate(angulo, expand=True, resample=Image.BICUBIC)
+        img.paste(texto, (round(x - texto.width / 2), round(y - texto.height / 2)), texto)
+    dibujar_norte(img)
+    img.save(ruta)
+
+
+def municipio(nom, salida):
+    """Calles y padrón según la Municipalidad de Santa Fe. Si no responde, avisa y sigue."""
+    if not re.fullmatch(r"[0-9A-Z]{15}", nom):
+        return
+    try:
+        propias = pedir_municipio("parcela", f"parcela='{nom}'")
+        if not propias:
+            print("Municipalidad: no tiene esa parcela en su mapa (sigo solo con la provincia).")
+            return
+        parcela = propias[0]
+        vertices = [tuple(v[:2]) for anillo in trazos(parcela["geometry"]) for v in anillo[:-1]]
+        xs, ys = [x for x, _ in vertices], [y for _, y in vertices]
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        lado = max(260.0, max(max(xs) - min(xs), max(ys) - min(ys)) * 2.5)
+        radio = max(lado / 2, 260.0)
+        zona = f"BBOX(the_geom,{cx - radio},{cy - radio},{cx + radio},{cy + radio},'EPSG:22185')"
+        ejes = [(f["properties"].get("nombre") or "(sin nombre)", [tuple(v[:2]) for v in t])
+                for f in pedir_municipio("via_view", zona) for t in trazos(f["geometry"])]
+        parcelas = pedir_municipio("parcela", zona)
+        padrones = pedir_municipio("padron", f"INTERSECTS(the_geom,SRID=22185;POINT({cx} {cy}))")
+    except (OSError, ValueError, KeyError) as e:
+        print(f"El mapa municipal no respondió ({e}); sigo solo con la provincia.")
+        return
+    padron = ", ".join(sorted({f["properties"]["padron"] for f in padrones})) or "sin dato"
+    print(f"Municipalidad de Santa Fe (padrón {padron}), calles según su mapa:")
+    calles = calles_por_lado(vertices, ejes)
+    for l in LADOS:
+        if l in calles:
+            nombre, dist, frente = calles[l]
+            print(f"  {l:6s} {nombre}" + ("  (frente)" if frente else f"  (eje a {dist:.0f} m)"))
+        else:
+            print(f"  {l:6s} sin calle en el mapa municipal")
+    ruta = os.path.join(salida, "municipal.png")
+    croquis_municipal(ruta, parcela, parcelas, ejes, cx, cy, lado)
+    print("Croquis municipal:", ruta)
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     salida, nom = sys.argv[1], leer_nomenclatura(sys.argv[2])
     os.makedirs(salida, exist_ok=True)
+    if nom.startswith(SANTA_FE_CIUDAD):
+        municipio(nom, salida)
     lat, lon, ext = buscar_parcela(nom)
     a_plano = Transformer.from_crs("EPSG:4326", "EPSG:22185", always_xy=True)
     cx, cy = a_plano.transform(lon, lat)
