@@ -63,6 +63,11 @@ todos los nombres), y muestra el azimut de cada lado de la parcela. Miralos (en 
 - **Calles:** nombre de cada una, de qué lado de la parcela queda y la numeración contra la ubicación del plano. Una
   calle que falta, cambiada de lado o con otro nombre es un hallazgo. Las capas pueden abreviar o escribir distinto
   ("MONS ZASPE" / "VICENTE ZASPE"): eso no es tipeo. En un VEP vale el nombre del antecedente, con o sin "(HOY …)".
+- **Lado y orden de las calles:** controlá cada calle que aparezca en el dibujo, también las transversales que solo se
+  ven en el arranque. Anotá, mirando de una punta a la otra, el orden de calles y vértices en el plano (ej. "calle A,
+  vértice A, vértice B, calle C") y compará el mismo orden en el croquis del set o en el mapa, ampliando la imagen. Una
+  transversal dibujada del otro lado de la parcela es un hallazgo de confianza alta. Si en la carpeta hay planos de los
+  linderos, usalos para confirmarlo (solo para las calles: en un REP no se comparan medidas).
 - **Norte:** tomá un lado largo del plano (identificalo por su medida) y medí su ángulo respecto del norte dibujado,
   con el mismo criterio del azimut (desde el norte hacia el este, 0 a 180°). Para medirlo usá las líneas del PDF
   (`page.get_drawings()` de pymupdf) o la imagen. Los azimuts son aproximados: marcá el norte solo si la diferencia
@@ -92,8 +97,9 @@ al usuario la ruta de `municipal.png` o, fuera de la ciudad, de `croquis.png`.
 El criterio de revisión está en `app/lib/normativaPlanos.ts`: leé `PROMPT_REVISION_V2` (qué buscar y qué no marcar) y
 `instruccionesDocumentos` (cómo contrastar la escritura y el set). Aplicalos al pie de la letra. En resumen: concordancia
 (el mismo dato igual en todos lados, con las cuentas hechas), faltantes, tipeo, y presentación como prioridad baja. No
-compares la partida (P.I.I.) con la nomenclatura. No marques formato, escalas, firma, domicilio del profesional,
-ni notas de estado del trámite. Máximo 12 hallazgos, del más al menos importante.
+compares la partida (P.I.I.) con la nomenclatura. No marques formato, escalas no normalizadas (sí una escala escrita
+que no coincide con el dibujo), firma, domicilio del profesional, ni notas de estado del trámite. Máximo 12 hallazgos,
+del más al menos importante.
 
 ### Faltantes que el Colegio observa seguido
 
@@ -122,6 +128,15 @@ juzgado, nominación, herederos), buscá la declaratoria en la carpeta o en los 
 extraela y leela mirando la imagen) y compará el CUIJ dígito por dígito, y el resto textual. Un dígito distinto es un
 hallazgo (el Colegio observó "verificar numero de CUIJ"). Si el documento no está, no lo des por error: avisá al
 final que no se pudo comprobar.
+
+**Escalas:** comprobá cada escala escrita (mensura, calles, FAC) contra el dibujo. Con `page.get_drawings()` de pymupdf
+medí en puntos un lado de medida conocida (los lados de la parcela son las líneas más gruesas): la escala real es
+1:(2834,65 / puntos por metro). Hacelo con dos lados. Las calles suelen dibujarse cortadas: para esa escala usá un
+ancho de calle acotado. Si la escrita no coincide, es un hallazgo de concordancia (decí las dos).
+
+**Afectaciones y servidumbres:** leé en el set de datos y en el folio "Afectaciones y Servidumbres" y las
+observaciones de la parcela (cota de edificación, ordenanzas, afectaciones de calle, restricciones). Lo que informan y
+el plano no menciona es un faltante: citá el texto y el código tal cual.
 
 ### Si el plano es un VEP (Verificación de Estado Parcelario)
 
