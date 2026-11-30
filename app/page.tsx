@@ -241,6 +241,7 @@ export default function DashboardAgrimensura() {
   const [archivoPlano, setArchivoPlano] = useState<File | null>(null);
   const [archivoEscritura, setArchivoEscritura] = useState<File | null>(null);
   const [archivoSet, setArchivoSet] = useState<File | null>(null);
+  const [archivoAntecedente, setArchivoAntecedente] = useState<File | null>(null);
   const [claveArchivosPlano, setClaveArchivosPlano] = useState(0);
   const [expedientePlano, setExpedientePlano] = useState<string>("");
   const [revisandoPlano, setRevisandoPlano] = useState(false);
@@ -970,10 +971,12 @@ export default function DashboardAgrimensura() {
     setErrorPlano("");
     setRevisandoPlano(true);
     setResultadoPlanoActual(null);
+    let rutaAntecedente = "";
     try {
       // Vercel limita el envío a 4,5 MB en total; se avisa antes de mandar.
       const pesoTotal = [archivoPlano, archivoEscritura, archivoSet].reduce((suma, a) => suma + (a?.size || 0), 0);
-      if (pesoTotal > 4.2 * 1024 * 1024) throw new Error(`Los archivos pesan ${(pesoTotal / 1024 / 1024).toFixed(1)} MB y el máximo es 4 MB en total. Usá versiones más livianas o solo las hojas necesarias de la escritura.`);
+      if (pesoTotal > 4.2 * 1024 * 1024) throw new Error(`El plano, la escritura y el set pesan ${(pesoTotal / 1024 / 1024).toFixed(1)} MB y el máximo es 4 MB entre los tres. Usá versiones más livianas o solo las hojas necesarias de la escritura.`);
+      if (archivoAntecedente && archivoAntecedente.size > 15 * 1024 * 1024) throw new Error(`El plano antecedente pesa ${(archivoAntecedente.size / 1024 / 1024).toFixed(1)} MB y el máximo es 15 MB.`);
 
       const { data: dataSesion } = await supabase.auth.getSession();
       const accessToken = dataSesion.session?.access_token;
@@ -983,6 +986,15 @@ export default function DashboardAgrimensura() {
       formData.append("archivo", archivoPlano);
       if (archivoEscritura) formData.append("escritura", archivoEscritura);
       if (archivoSet) formData.append("set", archivoSet);
+      // El antecedente es un escaneo pesado: va por Storage y se borra al terminar.
+      if (archivoAntecedente) {
+        const ruta = `${Date.now()}_antecedente.pdf`;
+        const { error: errorAntecedente } = await supabase.storage.from("planos").upload(ruta, archivoAntecedente, { contentType: "application/pdf" });
+        if (errorAntecedente) throw new Error(`No se pudo subir el plano antecedente: ${errorAntecedente.message}`);
+        rutaAntecedente = ruta;
+        formData.append("antecedente_ruta", ruta);
+        formData.append("antecedente_nombre", archivoAntecedente.name);
+      }
       const respAnalisis = await fetch("/api/revisar-plano", { method: "POST", headers: { Authorization: `Bearer ${accessToken}` }, body: formData });
       const resultado = await respAnalisis.json().catch(() => ({ error: respAnalisis.status === 413 ? "Los archivos son demasiado pesados." : "No se pudo analizar el plano." }));
       if (!respAnalisis.ok) throw new Error(resultado.error || "No se pudo analizar el plano.");
@@ -1006,12 +1018,14 @@ export default function DashboardAgrimensura() {
       setArchivoPlano(null);
       setArchivoEscritura(null);
       setArchivoSet(null);
+      setArchivoAntecedente(null);
       setClaveArchivosPlano(k => k + 1);
       setExpedientePlano("");
       await cargarRevisionesPlanos();
     } catch (err: any) {
       setErrorPlano(err.message || "Error al revisar el plano.");
     } finally {
+      if (rutaAntecedente) await supabase.storage.from("planos").remove([rutaAntecedente]);
       setRevisandoPlano(false);
     }
   };
@@ -2540,11 +2554,15 @@ export default function DashboardAgrimensura() {
                 <label className="text-xs uppercase tracking-wider text-zinc-500 font-bold block mb-1">Set de datos (PDF, opcional)</label>
                 <input key={`set-${claveArchivosPlano}`} type="file" accept="application/pdf" onChange={e => setArchivoSet(e.target.files?.[0] || null)} className="text-xs text-zinc-400 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-700 file:text-white hover:file:bg-zinc-600 cursor-pointer w-full"/>
               </div>
+              <div>
+                <label className="text-xs uppercase tracking-wider text-zinc-500 font-bold block mb-1">Plano antecedente (PDF, opcional, para VEP)</label>
+                <input key={`antecedente-${claveArchivosPlano}`} type="file" accept="application/pdf" onChange={e => setArchivoAntecedente(e.target.files?.[0] || null)} className="text-xs text-zinc-400 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-700 file:text-white hover:file:bg-zinc-600 cursor-pointer w-full"/>
+              </div>
               <button onClick={revisarPlano} disabled={revisandoPlano || !archivoPlano} className="md:col-span-2 bg-[#727A4E] hover:bg-[#8B9461] disabled:opacity-50 text-white font-black py-3 px-6 rounded-lg shadow-lg text-sm uppercase tracking-widest">
                 {revisandoPlano ? "Analizando plano..." : "Revisar Plano"}
               </button>
             </div>
-            <p className="text-zinc-600 text-[11px] mt-3">Con la escritura y el set de datos (Informe Catastral) el revisor también contrasta nombres, superficies, linderos y nomenclatura contra el documento. Entre todos los archivos, hasta 4 MB.</p>
+            <p className="text-zinc-600 text-[11px] mt-3">Con la escritura y el set de datos (Informe Catastral) el revisor también contrasta nombres, superficies, linderos y nomenclatura contra el documento. En un VEP, con el plano antecedente compara medidas, ángulos, superficie, linderos y calles. Plano, escritura y set: hasta 4 MB entre los tres; antecedente: hasta 15 MB.</p>
             {revisandoPlano && <p className="text-zinc-500 text-xs mt-3">Puede tardar 2-4 minutos: Claude lee el plano y los documentos completos antes de responder.</p>}
             {errorPlano && <p className="text-red-400 text-xs font-bold mt-3">{errorPlano}</p>}
           </div>
@@ -2556,7 +2574,7 @@ export default function DashboardAgrimensura() {
                 <p className="text-zinc-300 text-sm">{resultadoPlanoActual.resumen}</p>
                 {resultadoPlanoActual.documentos && (
                   <p className="text-zinc-500 text-xs mt-2">
-                    Contrastado con: {[resultadoPlanoActual.documentos.escritura && "escritura", resultadoPlanoActual.documentos.set && "set de datos"].filter(Boolean).join(" y ") || "ningún documento (solo el plano)"}
+                    Contrastado con: {[resultadoPlanoActual.documentos.escritura && "escritura", resultadoPlanoActual.documentos.set && "set de datos", resultadoPlanoActual.documentos.antecedente && "plano antecedente"].filter(Boolean).join(", ") || "ningún documento (solo el plano)"}
                   </p>
                 )}
                 {resultadoPlanoActual.incompleto && (

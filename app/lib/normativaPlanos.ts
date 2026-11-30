@@ -302,7 +302,14 @@ EJEMPLOS REALES de observaciones del Colegio (para calibrar el tipo y el tono; n
 Errores reales que se escaparon y hubo que corregir con el plano ya registrado: un nombre de calle con una letra cambiada; el segundo nombre del propietario distinto del título; la superficie de un lote con dígitos cambiados; un arranque tipeado mal; el número de la dirección con dígitos cambiados.`;
 
 // Se agrega al criterio cuando se adjuntan documentos de origen. "tiene" dice cuáles vinieron.
-export function instruccionesDocumentos(tiene: { escritura: boolean; set: boolean }) {
+const INSTRUCCION_ANTECEDENTE = `PLANO ANTECEDENTE (adjunto, suele ser un escaneo de una hoja grande con varios lotes): primero ubicá el lote que corresponde. Si el plano a revisar es un VEP, compará contra el antecedente lados, ángulos vértice por vértice (mirá las esquinas de la manzana y los cruces de calles), superficie, linderos y calles: cada diferencia sin justificar es un hallazgo de categoría "concordancia", con lo que dice cada uno. Si NO es un VEP (REP u otra mensura), no compares medidas ni linderos con el antecedente: solo sirve para controlar de qué lado quedan las calles. Si un dato del antecedente no se lee con claridad, no lo supongas: decí cuál no pudiste leer, como hallazgo "verificar_titulo" de confianza baja.`;
+
+export function instruccionesDocumentos(tiene: { escritura: boolean; set: boolean; antecedente?: boolean }) {
+  const documentos = instruccionesTitulo(tiene);
+  return tiene.antecedente ? `${documentos}\n${INSTRUCCION_ANTECEDENTE}` : documentos;
+}
+
+function instruccionesTitulo(tiene: { escritura: boolean; set: boolean }) {
   if (!tiene.escritura && !tiene.set) {
     return `DOCUMENTOS DE ORIGEN: no se adjuntó la escritura ni el set de datos. Verificá a fondo la coherencia interna del plano. Lo que depende del título (propietario, dominio, superficie del título, linderos, arranques) no lo des por error: marcalo con la categoría "verificar_titulo" solo cuando haya un indicio concreto en el plano (nuda propiedad o usufructo, apellido de casada o "de", herederos o sucesión, dominio reciente, superficie que difiere del título, sobrante, porcentajes que no suman 100%).`;
   }

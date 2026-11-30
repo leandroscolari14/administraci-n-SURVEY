@@ -8,11 +8,12 @@ import Anthropic from '@anthropic-ai/sdk';
 import { PROMPT_REVISION_V2, instruccionesDocumentos, ESQUEMA_SALIDA_V2 } from '@/app/lib/normativaPlanos';
 
 /**
- * Recibe un plano de mensura en PDF (y, si se quiere, la escritura y el set de
- * datos del SCIT) y lo manda a la API de Claude para que lo revise buscando
- * concordancia, faltantes y errores de tipeo. Es un proxy sin estado: no toca
- * las tablas de la app, solo hace el análisis y devuelve el JSON de hallazgos.
- * La subida a Storage y el guardado en revisiones_planos los hace el cliente.
+ * Recibe un plano de mensura en PDF (y, si se quiere, la escritura, el set de
+ * datos del SCIT y el plano antecedente) y lo manda a la API de Claude para que
+ * lo revise buscando concordancia, faltantes y errores de tipeo. Es un proxy sin
+ * estado: no toca las tablas de la app, solo hace el análisis y devuelve el JSON
+ * de hallazgos. La subida a Storage y el guardado en revisiones_planos los hace
+ * el cliente; del Storage solo lee el antecedente.
  *
  * Gasta de la clave de Anthropic, así que solo responde a usuarios logueados y autorizados.
  */
@@ -27,6 +28,11 @@ const EMAILS_PERMITIDOS = [
 
 // Vercel limita el cuerpo de una función a 4,5 MB en total.
 const MAX_BYTES_TOTAL = 4.2 * 1024 * 1024;
+// El plano antecedente suele ser un escaneo pesado: no viaja en el envío, el
+// cliente lo sube a Storage y acá se lo descarga. La API de Claude admite 32 MB.
+const MAX_BYTES_ANTECEDENTE = 15 * 1024 * 1024;
+// Solo nombres generados por la app, en la raíz del bucket (no se acepta una URL).
+const RUTA_ANTECEDENTE = /^\d+_antecedente\.pdf$/;
 // Un poco antes de maxDuration, para alcanzar a devolver lo que haya escrito.
 const LIMITE_MS = 280_000;
 
@@ -130,17 +136,38 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Los archivos pesan más de 4 MB en total. Usá versiones más livianas o solo las hojas necesarias de la escritura.' }, { status: 413 });
   }
 
+  let antecedente: Blob | null = null;
+  const rutaAntecedente = String(formData.get('antecedente_ruta') || '');
+  if (rutaAntecedente) {
+    if (!RUTA_ANTECEDENTE.test(rutaAntecedente)) {
+      return NextResponse.json({ error: 'El plano antecedente no es válido.' }, { status: 400 });
+    }
+    const { data } = supabase.storage.from('planos').getPublicUrl(rutaAntecedente);
+    const descarga = await fetch(data.publicUrl).catch(() => null);
+    if (!descarga?.ok) {
+      return NextResponse.json({ error: 'No se pudo leer el plano antecedente. Probá de nuevo.' }, { status: 502 });
+    }
+    antecedente = await descarga.blob();
+    if (antecedente.size > MAX_BYTES_ANTECEDENTE) {
+      return NextResponse.json({ error: 'El plano antecedente pesa más de 15 MB.' }, { status: 413 });
+    }
+    if ((await antecedente.slice(0, 5).text()) !== '%PDF-') {
+      return NextResponse.json({ error: 'El plano antecedente tiene que ser un PDF.' }, { status: 400 });
+    }
+  }
+
   const nombreDe = (a: Blob | null) => (a && 'name' in a ? String((a as File).name) : null);
 
   const contenido: Anthropic.Messages.ContentBlockParam[] = [await pdfABloque(plano, 'Plano de mensura (el que hay que revisar)')];
   if (escritura) contenido.push(await pdfABloque(escritura, 'Escritura / título de propiedad'));
   if (set) contenido.push(await pdfABloque(set, 'Set de datos (Informe Catastral del SCIT)'));
+  if (antecedente) contenido.push(await pdfABloque(antecedente, 'Plano antecedente'));
   contenido.push({
     type: 'text',
-    text: `Revisá el plano de mensura (el primer documento)${escritura || set ? ' y contrastalo con los documentos adjuntos' : ''}, y devolvé el JSON pedido.`,
+    text: `Revisá el plano de mensura (el primer documento)${escritura || set || antecedente ? ' y contrastalo con los documentos adjuntos' : ''}, y devolvé el JSON pedido.`,
   });
 
-  const sistema = [PROMPT_REVISION_V2, instruccionesDocumentos({ escritura: !!escritura, set: !!set }), ESQUEMA_SALIDA_V2].join('\n\n');
+  const sistema = [PROMPT_REVISION_V2, instruccionesDocumentos({ escritura: !!escritura, set: !!set, antecedente: !!antecedente }), ESQUEMA_SALIDA_V2].join('\n\n');
 
   const client = new Anthropic({ apiKey });
   let texto = '';
@@ -184,6 +211,10 @@ export async function POST(req: NextRequest) {
     ...recuperado.resultado,
     version: 2,
     ...(recuperado.incompleto || corte ? { incompleto: true, motivo_corte: corte || 'largo' } : {}),
-    documentos: { escritura: nombreDe(escritura), set: nombreDe(set) },
+    documentos: {
+      escritura: nombreDe(escritura),
+      set: nombreDe(set),
+      antecedente: antecedente ? String(formData.get('antecedente_nombre') || 'plano antecedente') : null,
+    },
   });
 }
