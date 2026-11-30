@@ -142,6 +142,14 @@ el plano no menciona es un faltante: citá el texto y el código tal cual.
 
 Un VEP mantiene las medidas, los ángulos y la superficie del plano antecedente. Si en la carpeta o en los argumentos
 está el plano antecedente (suele ser un escaneo: leelo mirando la imagen), extraelo también y comparalo con el VEP.
+
+**Ángulos, vértice por vértice:** en un loteo viejo el lote puede no tener ningún ángulo escrito y aun así no ser a 90°:
+suelen figurar solo en las esquinas de la manzana o en los cruces de los ejes de calle (ej. 90°20' y 89°40') y valen
+para todos los lotes con lados paralelos a esas calles. Ampliá el antecedente en las cuatro esquinas de la manzana y en
+los cruces antes de aceptar un 90°. Para cada vértice del VEP anotá su ángulo y el del antecedente, ubicando cuál es
+cuál con las calles (en un lote en paralelogramo los opuestos son iguales y los contiguos suman 180°). Un vértice
+distinto, o dos permutados, es un hallazgo de confianza alta. Mostrá esa comparación en una tabla.
+
 Las diferencias que vienen del antecedente (suma de lados contra superficie, ángulos redondeados, anchos de calle)
 están dentro de tolerancia y NO se marcan. Sí se marca: que el cierre angular dé exacto, que el VEP no difiera del
 antecedente sin justificar, las cuentas del estado de ocupación (superficies ocupadas contra las cotas del
