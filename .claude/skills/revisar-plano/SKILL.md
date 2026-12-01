@@ -174,6 +174,34 @@ comparte un lado.
 La fecha del dominio (y el resto de los datos de inscripción) vale la que figura en la escritura: el folio y el set
 pueden estar mal. Si el plano coincide con la escritura, no lo marques aunque el set o el folio digan otra cosa.
 
+### Plano para visado municipal (ciudad de Santa Fe)
+
+Aplicalo si el archivo o la carpeta lo indican ("muni", solicitud de visado, observaciones de la Municipalidad) o si el
+plano trae la leyenda "El visado municipal solo alcanza…". Salen de observaciones reales de la Dirección de Catastro
+municipal; si falta alguno, es un hallazgo.
+
+En el plano:
+- Padrón, nomenclatura catastral municipal (ej. "2916-850") y manzana municipal, iguales a la ficha del geoportal.
+- "Trámite Municipal: Solicitud de Oficina Virtual N° …/año" (acá sí se pide el número de trámite).
+- En Dominio va solo el año de inscripción en el Registro, no la fecha completa.
+- Cada calle con su código municipal (ej. "N°61,00 B") y acotada con total y parciales (vereda, calzada y vereda),
+  incluidas las transversales y un corte frente al lote. En cada corte hacé la suma: las parciales tienen que dar el
+  total. Medidas redondas o iguales a las teóricas (4,50 + 8,00 + 4,50 = 17,00) hay que marcarlas para verificar en
+  campo; y si con `page.get_drawings()` el dibujo mide otra cosa que las cotas, avisalo.
+- Materialización de la vereda de enfrente y de las esquinas, con "semicubierto" donde la construcción vuela sobre la
+  esquina.
+
+En el FAC:
+- Propietario como en el plano (con "hoy sus herederos" si corresponde); padrón, nomenclatura y manzana municipales; el
+  trámite municipal.
+- En el croquis, la calle frentista con su código y el número de portal; en la fachada, calle con código y portal.
+- Cada planta con referencias a los límites del inmueble (la calle frentista), todo lo construido dibujado, el número de
+  lote correcto en la planilla y la diferencia de superficies completada.
+
+**Si te pasan observaciones** (de la Municipalidad o del Colegio), respondé primero una tabla con cada observación y si
+quedó resuelta en la versión nueva, y avisá la que no se entienda en vez de adivinar. Antes de responder comprobá que el
+archivo no se haya vuelto a guardar mientras lo revisabas.
+
 ### FAC (Formulario de Actualización de Construcciones)
 
 Si en la carpeta o en los argumentos hay un FAC (suele llamarse `…-FAC.pdf`: croquis de bloques, foto de fachada y
