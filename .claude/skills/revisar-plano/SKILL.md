@@ -138,6 +138,15 @@ ancho de calle acotado. Si la escrita no coincide, es un hallazgo de concordanci
 observaciones de la parcela (cota de edificación, ordenanzas, afectaciones de calle, restricciones). Lo que informan y
 el plano no menciona es un faltante: citá el texto y el código tal cual.
 
+**Expediente del Colegio y fecha de campaña:** buscá en la carpeta del trabajo la subcarpeta `BOLETAS` (orden de
+trabajo, boletas y comprobantes, con "Exp_N°" en el nombre) y el PDF del acta (`Acta NNNN - 1-0301.pdf`), y extraelos
+con `extraer.py`. Compará:
+- El N° de expediente de las observaciones del plano contra el de las boletas y la orden de trabajo.
+- La fecha de las tareas de campaña contra la fecha del acta.
+- Del acta además: comitente, partida, matrícula y que las coordenadas caigan en la parcela. De la orden de trabajo:
+  domicilio, sección, manzana, parcela y superficies.
+Una diferencia es un hallazgo de confianza alta. Si falta la carpeta o el acta, avisalo al final.
+
 ### Si el plano es un VEP (Verificación de Estado Parcelario)
 
 Un VEP mantiene las medidas, los ángulos y la superficie del plano antecedente. Si en la carpeta o en los argumentos
@@ -213,7 +222,9 @@ planilla de superficie de las mejoras), revisalo junto con el plano, o solo si e
   S/CUBIERTA, que puede incluir voladizos, y pileta); si el polígono es irregular, calculala con las líneas del PDF
   (`page.get_drawings()` de pymupdf). Cada fila tiene que estar rotulada con el bloque del croquis. Después los
   subtotales por columna, el total existente, la superficie empadronada (la suma de las mejoras del folio) y la
-  diferencia con su sentido (en más o en menos). La planilla redondea al m²: el redondeo no se marca.
+  diferencia con su sentido (en más o en menos). La planilla redondea al m² con criterio del profesional (a veces hacia
+  arriba, a veces hacia abajo): no se marca. Compará el total declarado con la suma sin redondear y marcalo solo si hay
+  una diferencia grande; unos pocos m² por redondeo van como OK.
 - **Croquis:** las medidas de cada bloque tienen que cerrar entre sí y con las de la parcela.
 - **Contra el plano:** las mismas construcciones (retiros, entrantes, voladizos), las mismas medidas y el norte girado
   igual (medilo en los dos). Si una diferencia cambia una superficie redondeada, mostrá cómo quedarían las cuentas.
