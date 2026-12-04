@@ -169,6 +169,15 @@ parcela), con el rumbo que corresponda y coherente con el cuadro de ocupación; 
 nombre difiera de otros documentos si coincide con el antecedente, y en zona urbana una calle puede llevar su
 actualización (por ejemplo "CALLE MARMOL (HOY AV. 7 DE MARZO)"), que es correcta. Si no hay antecedente, decilo al final.
 
+**Límite de 60 caracteres en las calles (VEP):** en la descripción automática del sistema, frente más entre calles no
+pueden pasar los 60 caracteres, porque el sistema no los toma (observación del Colegio: "no puede exceder la longitud
+de 60 caracteres contados (frente de calles y entre calles)"). En un lote en esquina solo cuenta la intersección (las
+dos calles que se cruzan). Contá siempre los caracteres de los nombres como quedan en el plano, con los espacios y el
+"(HOY …)": las actualizaciones suelen ser las que hacen pasar el límite. Si pasa de 60, avisalo aunque el plano esté
+bien: hay que cargar las calles actualizadas en **descripción manual** (no acortar ni sacar la actualización del
+plano). Mostrá cada nombre con su cantidad, el total y el texto sugerido para la descripción manual. Cómo arma el texto
+el sistema no lo sabemos: si el total queda cerca de 60, avisalo como a verificar.
+
 ### Si el plano es un REP u otra mensura (no VEP)
 
 No se compara con el plano antecedente (ni medidas ni linderos): eso es solo para VEP. Se contrasta con la escritura
