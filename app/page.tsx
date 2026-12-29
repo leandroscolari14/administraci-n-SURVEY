@@ -1143,8 +1143,10 @@ export default function DashboardAgrimensura() {
   const historialAgrupado = agruparHistorial(historial);
 
   // Totales de un año o un mes del historial: lo que entró, los gastos y lo limpio de cada uno.
-  const renderTotales = (lista: any[]) => {
+  // El neto que se pasaron solo se muestra por mes: en el total del año no dice mucho.
+  const renderTotales = (lista: any[], conPase = false) => {
     const r = generarResumen(lista);
+    const neto = Math.round(r.balanceLeo);
     const datos: [string, number][] = [
       ["Ingresos", r.cobradoLeo + r.cobradoBruno],
       ["Gastos", r.gastosLeo + r.gastosBruno],
@@ -1152,8 +1154,9 @@ export default function DashboardAgrimensura() {
       ["Limpio Leo", r.limpioLeoTotal],
       ["Limpio Bruno", r.limpioBrunoTotal],
     ];
+    if (conPase) datos.push([neto >= 0 ? "Leo pasó a Bruno" : "Bruno pasó a Leo", Math.abs(neto)]);
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+      <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 ${conPase ? "" : "lg:grid-cols-5"}`}>
         {datos.map(([nombre, monto]) => (
           <div key={nombre} className="bg-[#222] border border-zinc-800 rounded-lg p-2">
             <span className="block text-[9px] font-black tracking-widest uppercase text-[#727A4E]">{nombre}</span>
@@ -2464,7 +2467,7 @@ export default function DashboardAgrimensura() {
 
                                   {mesFinAbierto && (
                                     <div className="p-3 space-y-3">
-                                      {!buscandoHistorial && renderTotales(Object.values(historialAgrupado[anio][mesNum]).flat())}
+                                      {!buscandoHistorial && renderTotales(Object.values(historialAgrupado[anio][mesNum]).flat(), true)}
                                       {nombresSemanas.map(fechaKey => {
                                         const trabajosDelBloque = semanasDelMes[fechaKey];
                                         const tituloBloque = fechaKey === "anterior" ? "Liquidaciones Anteriores (Sin fecha)" : `Liq. ${new Date(fechaKey).toLocaleDateString("es-AR")}`;
