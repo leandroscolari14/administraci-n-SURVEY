@@ -391,7 +391,14 @@ export default function DashboardAgrimensura() {
   const cargarDatos = async () => {
     const { data: dataTrabajos } = await supabase.from("trabajos_curso").select("*").order("id", { ascending: true });
     const { data: dataFinanzas } = await supabase.from("finanzas").select("*").eq("liquidado", false);
-    const { data: dataHistorial } = await supabase.from("finanzas").select("*").eq("liquidado", true);
+    // El historial ya supera los 1000 registros que Supabase devuelve por consulta: se trae de a páginas.
+    let dataHistorial: any[] | null = [];
+    for (let desde = 0; ; desde += 1000) {
+      const { data, error } = await supabase.from("finanzas").select("*").eq("liquidado", true).order("fecha_carga").order("id").range(desde, desde + 999);
+      if (error) { dataHistorial = null; break; }
+      dataHistorial.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
     const { data: dataCatastro } = await supabase.from("estado_catastro").select("*").limit(1);
     
     if (dataTrabajos) {
@@ -1037,7 +1044,10 @@ export default function DashboardAgrimensura() {
     if (f.es_gasto_5050) return { totalAportes: Number(f.caja), limpioLeo: 0, limpioBruno: 0 };
     const totalAportes = Number(f.caja) + Number(f.colegio) + Number(f.extra_leo || 0) + Number(f.extra_bruno || 0);
     const limpio = Number(f.ingreso_total) - totalAportes;
-    return { totalAportes: Math.round(totalAportes), limpioLeo: Math.round(f.encargado === "Leo" ? limpio * 0.70 : limpio * 0.30), limpioBruno: Math.round(f.encargado === "Bruno" ? limpio * 0.70 : limpio * 0.30) };
+    // Parte del encargado: 70% hoy. Los registros históricos guardan el porcentaje que regía entonces.
+    const parte = Number(f.porcentaje_encargado ?? 70) / 100;
+    const otra = (100 - Number(f.porcentaje_encargado ?? 70)) / 100;
+    return { totalAportes: Math.round(totalAportes), limpioLeo: Math.round(limpio * (f.encargado === "Leo" ? parte : otra)), limpioBruno: Math.round(limpio * (f.encargado === "Bruno" ? parte : otra)) };
   };
 
   const generarResumen = (lista: any[]) => {
@@ -1131,6 +1141,30 @@ export default function DashboardAgrimensura() {
   };
 
   const historialAgrupado = agruparHistorial(historial);
+
+  // Totales de un año o un mes del historial: lo que entró, los gastos, lo limpio de cada uno y el neto que se pasaron.
+  const renderTotales = (lista: any[]) => {
+    const r = generarResumen(lista);
+    const neto = Math.round(r.balanceLeo);
+    const datos: [string, number][] = [
+      ["Ingresos", r.cobradoLeo + r.cobradoBruno],
+      ["Gastos", r.gastosLeo + r.gastosBruno],
+      ["Limpio total", r.limpioLeoTotal + r.limpioBrunoTotal],
+      ["Limpio Leo", r.limpioLeoTotal],
+      ["Limpio Bruno", r.limpioBrunoTotal],
+      [neto >= 0 ? "Leo pasó a Bruno" : "Bruno pasó a Leo", Math.abs(neto)],
+    ];
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {datos.map(([nombre, monto]) => (
+          <div key={nombre} className="bg-[#222] border border-zinc-800 rounded-lg p-2">
+            <span className="block text-[9px] font-black tracking-widest uppercase text-[#727A4E]">{nombre}</span>
+            <span className="text-sm font-black text-white">${formatearPlata(Math.round(monto))}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const buscandoHistorial = busquedaHistorial.trim() !== "";
   const palabrasHistorial = normalizarTexto(busquedaHistorial).split(/\s+/).filter(Boolean);
@@ -2409,6 +2443,7 @@ export default function DashboardAgrimensura() {
 
                         {anioFinAbierto && (
                           <div className="p-3 space-y-3">
+                            {!buscandoHistorial && renderTotales(Object.values(historialAgrupado[anio]).flatMap((m: any) => Object.values(m).flat()))}
                             {mesesDelAnio.map(mesNum => {
                               const keyMesFinanza = `${anio}-${mesNum}`;
                               const semanasDelMes = historialVisible[anio][mesNum];
@@ -2431,6 +2466,7 @@ export default function DashboardAgrimensura() {
 
                                   {mesFinAbierto && (
                                     <div className="p-3 space-y-3">
+                                      {!buscandoHistorial && renderTotales(Object.values(historialAgrupado[anio][mesNum]).flat())}
                                       {nombresSemanas.map(fechaKey => {
                                         const trabajosDelBloque = semanasDelMes[fechaKey];
                                         const tituloBloque = fechaKey === "anterior" ? "Liquidaciones Anteriores (Sin fecha)" : `Liq. ${new Date(fechaKey).toLocaleDateString("es-AR")}`;
