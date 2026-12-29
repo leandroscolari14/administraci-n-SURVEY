@@ -292,6 +292,18 @@ export default function DashboardAgrimensura() {
   const [busquedaDashboard, setBusquedaDashboard] = useState("");
   const estabaBuscandoRef = useRef(false);
   const [busquedaHistorial, setBusquedaHistorial] = useState("");
+  // Cotización del dólar blue (por día) e inflación (por mes), para ver el historial ajustado.
+  const [cotizaciones, setCotizaciones] = useState<{ blue: any[]; ipc: any[] } | null>(null);
+  const [errorCotizaciones, setErrorCotizaciones] = useState(false);
+  const [monedaHistorial, setMonedaHistorial] = useState<"pesos" | "usd" | "hoy">("pesos");
+
+  useEffect(() => {
+    if (subTabFinanzas !== "historial" || cotizaciones) return;
+    const pedir = (ruta: string) => fetch(`https://api.argentinadatos.com/v1/${ruta}`).then(r => { if (!r.ok) throw new Error(ruta); return r.json(); });
+    Promise.all([pedir("cotizaciones/dolares/blue"), pedir("finanzas/indices/inflacion")])
+      .then(([blue, ipc]) => { setCotizaciones({ blue, ipc }); setErrorCotizaciones(false); })
+      .catch(() => setErrorCotizaciones(true));
+  }, [subTabFinanzas, cotizaciones]);
   const [mapaMedicionesAbierto, setMapaMedicionesAbierto] = useState(false);
   const [filtroSocioMediciones, setFiltroSocioMediciones] = useState("Todos");
 
@@ -1142,25 +1154,103 @@ export default function DashboardAgrimensura() {
 
   const historialAgrupado = agruparHistorial(historial);
 
+  const fechaLocal = (fecha: string) => new Date(fecha).toLocaleDateString("sv-SE", { timeZone: "America/Argentina/Cordoba" });
+  // Dólar blue (venta) del día de la liquidación, o el último anterior.
+  const dolarDe = (fecha: string) => {
+    if (!cotizaciones) return 0;
+    const dia = fechaLocal(fecha);
+    for (let i = cotizaciones.blue.length - 1; i >= 0; i--) if (cotizaciones.blue[i].fecha <= dia) return Number(cotizaciones.blue[i].venta);
+    return 0;
+  };
+  // Cuánto hay que multiplicar un peso de ese mes para llevarlo a pesos del último mes con inflación publicada.
+  const ajusteInflacion = (fecha: string) => {
+    const mes = fechaLocal(fecha).slice(0, 7);
+    return (cotizaciones?.ipc || []).reduce((f: number, i: any) => (i.fecha.slice(0, 7) > mes ? f * (1 + Number(i.valor) / 100) : f), 1);
+  };
+  // Totales de una lista del historial, convirtiendo semana por semana a la moneda elegida.
+  const totalesDe = (lista: any[], moneda: "pesos" | "usd" | "hoy") => {
+    const semanas: Record<string, any[]> = {};
+    lista.forEach((f: any) => { (semanas[f.fecha_liquidacion || ""] ||= []).push(f); });
+    const t = { ingresos: 0, gastos: 0, limpio: 0, leo: 0, bruno: 0, pase: 0 };
+    Object.entries(semanas).forEach(([fecha, items]) => {
+      const r = generarResumen(items);
+      const factor = moneda === "pesos" || !fecha ? 1 : moneda === "usd" ? 1 / (dolarDe(fecha) || Infinity) : ajusteInflacion(fecha);
+      t.ingresos += (r.cobradoLeo + r.cobradoBruno) * factor;
+      t.gastos += (r.gastosLeo + r.gastosBruno) * factor;
+      t.limpio += (r.limpioLeoTotal + r.limpioBrunoTotal) * factor;
+      t.leo += r.limpioLeoTotal * factor;
+      t.bruno += r.limpioBrunoTotal * factor;
+      t.pase += r.balanceLeo * factor;
+    });
+    return t;
+  };
+  const monedaActiva = cotizaciones ? monedaHistorial : "pesos";
+  const formatearMoneda = (monto: number) => `${monedaActiva === "usd" ? "US$ " : "$"}${formatearPlata(Math.round(monto))}`;
+
+  // Balance de todo lo liquidado, año por año, en pesos, en dólares o en pesos de hoy.
+  const renderBalanceGeneral = () => {
+    const anios = Object.keys(historialAgrupado).sort((a, b) => b.localeCompare(a));
+    if (anios.length === 0) return null;
+    const filas = [
+      ...anios.map(anio => ({ nombre: anio, t: totalesDe(Object.values(historialAgrupado[anio]).flatMap((m: any) => Object.values(m).flat()), monedaActiva) })),
+      { nombre: "Total", t: totalesDe(historial, monedaActiva) },
+    ];
+    return (
+      <div className="bg-[#1A1A1A] rounded-xl border border-zinc-800 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-black tracking-widest text-white uppercase text-sm">Balance general</h4>
+          <div className="flex gap-1">
+            {([["pesos", "Pesos"], ["usd", "Dólares"], ["hoy", "Pesos de hoy"]] as const).map(([id, nombre]) => (
+              <button key={id} type="button" onClick={() => setMonedaHistorial(id)} disabled={id !== "pesos" && !cotizaciones}
+                className={`px-3 py-1 rounded text-[10px] font-bold uppercase tracking-wider border disabled:opacity-40 ${monedaActiva === id ? "bg-[#727A4E] border-[#8B9461] text-white" : "border-zinc-700 text-zinc-400 hover:text-white"}`}>{nombre}</button>
+            ))}
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-right whitespace-nowrap">
+            <thead>
+              <tr className="text-[9px] uppercase tracking-widest text-[#727A4E]">
+                {["Año", "Ingresos", "Gastos", "Limpio total", "Limpio Leo", "Limpio Bruno"].map(c => <th key={c} className="py-1 px-2 first:text-left font-black">{c}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {filas.map(({ nombre, t }) => (
+                <tr key={nombre} className={`border-t border-zinc-800 ${nombre === "Total" ? "text-white font-black" : "text-zinc-300 font-bold"}`}>
+                  <td className="py-1.5 px-2 text-left">{nombre}</td>
+                  {[t.ingresos, t.gastos, t.limpio, t.leo, t.bruno].map((monto, i) => <td key={i} className="py-1.5 px-2">{formatearMoneda(monto)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[10px] text-zinc-500">
+          {errorCotizaciones && !cotizaciones ? "No se pudo traer la cotización: se muestran solo pesos."
+            : monedaActiva === "usd" ? "Cada semana convertida al dólar blue (venta) del día en que se liquidó."
+            : monedaActiva === "hoy" ? "Cada semana ajustada por inflación (IPC) hasta el último mes publicado."
+            : "Solo semanas ya liquidadas."}
+        </p>
+      </div>
+    );
+  };
+
   // Totales de un año o un mes del historial: lo que entró, los gastos y lo limpio de cada uno.
   // El neto que se pasaron solo se muestra por mes: en el total del año no dice mucho.
   const renderTotales = (lista: any[], conPase = false) => {
-    const r = generarResumen(lista);
-    const neto = Math.round(r.balanceLeo);
+    const t = totalesDe(lista, monedaActiva);
     const datos: [string, number][] = [
-      ["Ingresos", r.cobradoLeo + r.cobradoBruno],
-      ["Gastos", r.gastosLeo + r.gastosBruno],
-      ["Limpio total", r.limpioLeoTotal + r.limpioBrunoTotal],
-      ["Limpio Leo", r.limpioLeoTotal],
-      ["Limpio Bruno", r.limpioBrunoTotal],
+      ["Ingresos", t.ingresos],
+      ["Gastos", t.gastos],
+      ["Limpio total", t.limpio],
+      ["Limpio Leo", t.leo],
+      ["Limpio Bruno", t.bruno],
     ];
-    if (conPase) datos.push([neto >= 0 ? "Leo pasó a Bruno" : "Bruno pasó a Leo", Math.abs(neto)]);
+    if (conPase) datos.push([t.pase >= 0 ? "Leo pasó a Bruno" : "Bruno pasó a Leo", Math.abs(t.pase)]);
     return (
       <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 ${conPase ? "" : "lg:grid-cols-5"}`}>
         {datos.map(([nombre, monto]) => (
           <div key={nombre} className="bg-[#222] border border-zinc-800 rounded-lg p-2">
             <span className="block text-[9px] font-black tracking-widest uppercase text-[#727A4E]">{nombre}</span>
-            <span className="text-sm font-black text-white">${formatearPlata(Math.round(monto))}</span>
+            <span className="text-sm font-black text-white">{formatearMoneda(monto)}</span>
           </div>
         ))}
       </div>
@@ -2386,6 +2476,7 @@ export default function DashboardAgrimensura() {
           {subTabFinanzas === "historial" && (
             <div className="space-y-4">
               <h3 className="text-lg font-black tracking-widest text-white mb-4 uppercase">Historial de Finanzas Liquidadas</h3>
+              {!buscandoHistorial && renderBalanceGeneral()}
 
               <div className="bg-[#1A1A1A] rounded-xl border border-zinc-800 p-4 space-y-3">
                 <div className="flex flex-col w-full sm:w-72">
@@ -2498,14 +2589,14 @@ export default function DashboardAgrimensura() {
                                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full lg:w-auto flex-1">
                                                     <div className="bg-[#222] p-3 rounded-lg border border-zinc-800 text-center sm:text-left">
                                                       <span className="text-[10px] font-black tracking-widest text-[#727A4E] block mb-1">SOCIO LEO (SEMANA)</span>
-                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioLeoTotal)}</span></p>
+                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioLeoTotal)}</span>{dolarDe(fechaKey) > 0 && <span className="text-zinc-500"> · US$ {formatearPlata(Math.round(resumenBloque.limpioLeoTotal / dolarDe(fechaKey)))} (a ${formatearPlata(dolarDe(fechaKey))})</span>}</p>
                                                       <p className={`text-sm font-black ${resumenBloque.balanceLeo > 0 ? 'text-red-400' : 'text-[#A4B070]'}`}>
                                                         {resumenBloque.balanceLeo > 0 ? `Transfirió: $${formatearPlata(resumenBloque.balanceLeo)}` : `Recibió: $${formatearPlata(Math.abs(resumenBloque.balanceLeo))}`}
                                                       </p>
                                                     </div>
                                                     <div className="bg-[#222] p-3 rounded-lg border border-zinc-800 text-center sm:text-left">
                                                       <span className="text-[10px] font-black tracking-widest text-[#727A4E] block mb-1">SOCIO BRUNO (SEMANA)</span>
-                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioBrunoTotal)}</span></p>
+                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioBrunoTotal)}</span>{dolarDe(fechaKey) > 0 && <span className="text-zinc-500"> · US$ {formatearPlata(Math.round(resumenBloque.limpioBrunoTotal / dolarDe(fechaKey)))} (a ${formatearPlata(dolarDe(fechaKey))})</span>}</p>
                                                       <p className={`text-sm font-black ${resumenBloque.balanceBruno > 0 ? 'text-red-400' : 'text-[#A4B070]'}`}>
                                                         {resumenBloque.balanceBruno > 0 ? `Transfirió: $${formatearPlata(resumenBloque.balanceBruno)}` : `Recibió: $${formatearPlata(Math.abs(resumenBloque.balanceBruno))}`}
                                                       </p>
