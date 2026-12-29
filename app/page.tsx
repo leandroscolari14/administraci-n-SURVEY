@@ -1142,20 +1142,18 @@ export default function DashboardAgrimensura() {
 
   const historialAgrupado = agruparHistorial(historial);
 
-  // Totales de un año o un mes del historial: lo que entró, los gastos, lo limpio de cada uno y el neto que se pasaron.
+  // Totales de un año o un mes del historial: lo que entró, los gastos y lo limpio de cada uno.
   const renderTotales = (lista: any[]) => {
     const r = generarResumen(lista);
-    const neto = Math.round(r.balanceLeo);
     const datos: [string, number][] = [
       ["Ingresos", r.cobradoLeo + r.cobradoBruno],
       ["Gastos", r.gastosLeo + r.gastosBruno],
       ["Limpio total", r.limpioLeoTotal + r.limpioBrunoTotal],
       ["Limpio Leo", r.limpioLeoTotal],
       ["Limpio Bruno", r.limpioBrunoTotal],
-      [neto >= 0 ? "Leo pasó a Bruno" : "Bruno pasó a Leo", Math.abs(neto)],
     ];
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         {datos.map(([nombre, monto]) => (
           <div key={nombre} className="bg-[#222] border border-zinc-800 rounded-lg p-2">
             <span className="block text-[9px] font-black tracking-widest uppercase text-[#727A4E]">{nombre}</span>
