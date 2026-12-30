@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { createClient } from "@supabase/supabase-js";
+import { ITEMS_CHECKLIST } from "@/app/lib/normativaPlanos";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -18,6 +19,19 @@ const GASTO_SET = 5200;
 // Aportes de un expediente (uno solo, sin importar la cantidad de lotes).
 const APORTE_CAJA = 83000;
 const APORTE_COLEGIO = 69300;
+// Mensura simple (MS) y servidumbre tienen aportes mínimos propios.
+const APORTE_CAJA_MS = 127800;
+const APORTE_COLEGIO_MS = 71000;
+
+// Lo que se sugiere según el tipo de trámite: aportes y certificado, y 1 título + 1 SET en REP, mensura simple
+// y servidumbre. FAC no lleva ningún gasto.
+const sugeridosPorTramite = (tramite: string) => {
+  const tipo = tramite.toUpperCase();
+  if (/\bFACS?\b/.test(tipo)) return { caja: 0, colegio: 0, cantCert: 0, cantTitulo: 0, cantSet: 0 };
+  const comoMS = /\b(MSS?|MENSURAS? SIMPLES?|SERV(IDUMBRES?)?)\b/.test(tipo);
+  const tituloSet = comoMS || tipo.includes("REP") ? 1 : 0;
+  return { caja: comoMS ? APORTE_CAJA_MS : APORTE_CAJA, colegio: comoMS ? APORTE_COLEGIO_MS : APORTE_COLEGIO, cantCert: 1, cantTitulo: tituloSet, cantSet: tituloSet };
+};
 
 // Cómo se guardan los gastos: extra_leo / extra_bruno según quién los paga. El certificado lo paga quien carga
 // el expediente, el título y el SET siempre Bruno, y los extras de cada uno (viáticos, nafta, etc.) son de quien los puso.
@@ -58,7 +72,7 @@ const derivarGastos = (f: any) => {
 // Valores sugeridos al cargar: una entrega lleva aportes y gastos; un saldo va en cero.
 const valoresFinanzaPorDefecto = (tramite: string, tipoPago: string) => tipoPago === "saldo" || tipoPago === "gastos"
   ? { caja: 0, colegio: 0, cantCert: 0, cantTitulo: 0, cantSet: 0, extraLeo: 0, extraBruno: 0 }
-  : { caja: APORTE_CAJA, colegio: APORTE_COLEGIO, cantCert: 1, cantTitulo: tramite.toUpperCase().includes("REP") ? 1 : 0, cantSet: tramite.toUpperCase().includes("REP") ? 1 : 0, extraLeo: 0, extraBruno: 0 };
+  : { ...sugeridosPorTramite(tramite), extraLeo: 0, extraBruno: 0 };
 
 const estadoFinanzaInicial = { tramite: "VEP", propietario: "", encargado: "Leo", ingreso: 0, caja: APORTE_CAJA, colegio: APORTE_COLEGIO, tipoPago: "entrega" as "entrega" | "saldo" | "gastos", cantCert: 1, cantTitulo: 0, cantSet: 0, extraLeo: 0, extraBruno: 0, esGasto5050: false };
 
@@ -69,9 +83,9 @@ const ETAPAS_BASE = [
   { id: 'e_aprobado', label: 'Aprobado' }
 ];
 
+// FAC tiene solo dos botones, cada uno con varias fases (ver ETAPAS_MULTIFASE): Medir / Medido / Dibujado y Meter / Iniciado / Aprobado.
 const ETAPAS_FAC = [
-  { id: 'e_medido', label: 'Medir' }, { id: 'e_dibujado', label: 'Dibujado' },
-  { id: 'e_iniciado', label: 'Iniciado' }, { id: 'e_aprobado', label: 'Aprobado' }
+  { id: 'fac_medicion', label: 'Medir' }, { id: 'fac_tramite', label: 'Meter' }
 ];
 
 // FAC tiene sus propias etapas. En el resto: "Solicitado LD" solo en VEP/REP;
@@ -100,11 +114,15 @@ const obtenerEtapasParaTrabajo = (t: any) => {
 // Etapas con varias fases. `columnas` es la cadena de columnas booleanas: la fase es la cantidad de
 // columnas encendidas desde el principio (0 = sin tocar). `fases` nombra cada fase (para el tooltip) y
 // `textos`, si está, cambia la palabra del botón según la fase. La última fase cuenta como completa.
-const ETAPAS_MULTIFASE: Record<string, { columnas: string[]; fases: string[]; textos?: string[] }> = {
+// Con `maximo`, la fase es la última columna encendida aunque falte alguna anterior (así un registro con marcas
+// salteadas muestra su avance real); al cambiar de fase igual se dejan las columnas ordenadas.
+const ETAPAS_MULTIFASE: Record<string, { columnas: string[]; fases: string[]; textos?: string[]; maximo?: boolean }> = {
   e_fac: { columnas: ['e_fac', 'e_fac_aprobado'], fases: ['sin iniciar', 'iniciado', 'aprobado'] },
   e_visado: { columnas: ['e_visado', 'e_visado_aprobado'], fases: ['sin iniciar', 'iniciado', 'aprobado'] },
   e_aportes_generados: { columnas: ['e_aportes_generados', 'e_aportes_pagados'], fases: ['sin generar', 'generados', 'pagados'] },
   e_medido: { columnas: ['e_medido'], fases: ['medir', 'medido'], textos: ['Medir', 'Medido'] },
+  fac_medicion: { columnas: ['e_medido', 'e_dibujado'], fases: ['medir', 'medido', 'dibujado'], textos: ['Medir', 'Medido', 'Dibujado'], maximo: true },
+  fac_tramite: { columnas: ['e_iniciado', 'e_aprobado'], fases: ['meter', 'iniciado', 'aprobado'], textos: ['Meter', 'Iniciado', 'Aprobado'], maximo: true },
   e_solicitado_ld: { columnas: ['e_solicitado_ld'], fases: ['solicitar', 'solicitado'], textos: ['Solicitar LD', 'Solicitado LD'] },
   e_pedido_cc: {
     columnas: ['e_pedido_cc', 'e_cc_emitido'],
@@ -123,6 +141,10 @@ const ultimaFaseEtapa = (id: string) => ETAPAS_MULTIFASE[id]?.columnas.length ??
 const faseEtapa = (t: any, id: string) => {
   const config = ETAPAS_MULTIFASE[id];
   if (!config) return t[id] ? 1 : 0;
+  if (config.maximo) {
+    for (let i = config.columnas.length - 1; i >= 0; i--) if (t[config.columnas[i]]) return i + 1;
+    return 0;
+  }
   const apagada = config.columnas.findIndex(c => !t[c]);
   return apagada === -1 ? config.columnas.length : apagada;
 };
@@ -158,6 +180,15 @@ const EMAILS_PERMITIDOS = [
   "brunoverga13@gmail.com"
 ];
 
+const ETIQUETA_CATEGORIA_PLANO: Record<string, string> = {
+  concordancia: "Concordancia",
+  faltante: "Falta",
+  tipeo: "Tipeo",
+  presentacion: "Presentación",
+  titulo: "Contra la escritura / set",
+  verificar_titulo: "Verificar contra el título",
+};
+
 const NOMBRE_POR_EMAIL: Record<string, string> = {
   "leandroscolari14@gmail.com": "Leo",
   "brunoverga13@gmail.com": "Bruno"
@@ -192,6 +223,8 @@ export default function DashboardAgrimensura() {
   const [ordenTrabajos, setOrdenTrabajos] = useState<string[]>([]);
   const [notaEditando, setNotaEditando] = useState<{ id: string; valor: string } | null>(null);
   const notaEditandoRef = useRef<{ id: string; valor: string } | null>(null);
+  // Ventana que pide el N° de expediente (se abre al marcar los aportes como generados).
+  const [pidiendoNroExpediente, setPidiendoNroExpediente] = useState<{ id: string; nombre: string; valor: string } | null>(null);
   const editarNota = (nota: { id: string; valor: string } | null) => {
     notaEditandoRef.current = nota;
     setNotaEditando(nota);
@@ -204,6 +237,18 @@ export default function DashboardAgrimensura() {
   const [tiempoUso, setTiempoUso] = useState("");
   
   const [archivoComprobante, setArchivoComprobante] = useState<File | null>(null);
+
+  const [archivoPlano, setArchivoPlano] = useState<File | null>(null);
+  const [archivoEscritura, setArchivoEscritura] = useState<File | null>(null);
+  const [archivoSet, setArchivoSet] = useState<File | null>(null);
+  const [archivoAntecedente, setArchivoAntecedente] = useState<File | null>(null);
+  const [claveArchivosPlano, setClaveArchivosPlano] = useState(0);
+  const [expedientePlano, setExpedientePlano] = useState<string>("");
+  const [revisandoPlano, setRevisandoPlano] = useState(false);
+  const [errorPlano, setErrorPlano] = useState("");
+  const [resultadoPlanoActual, setResultadoPlanoActual] = useState<any | null>(null);
+  const [revisionesPlanos, setRevisionesPlanos] = useState<any[]>([]);
+  const [revisionesPlanosCargadas, setRevisionesPlanosCargadas] = useState(false);
 
   const tipoInputRef = useRef<HTMLInputElement>(null);
   const notasInputRef = useRef<HTMLInputElement>(null);
@@ -247,6 +292,18 @@ export default function DashboardAgrimensura() {
   const [busquedaDashboard, setBusquedaDashboard] = useState("");
   const estabaBuscandoRef = useRef(false);
   const [busquedaHistorial, setBusquedaHistorial] = useState("");
+  // Cotización del dólar blue (por día) e inflación (por mes), para ver el historial ajustado.
+  const [cotizaciones, setCotizaciones] = useState<{ blue: any[]; ipc: any[] } | null>(null);
+  const [errorCotizaciones, setErrorCotizaciones] = useState(false);
+  const [monedaHistorial, setMonedaHistorial] = useState<"pesos" | "usd" | "hoy">("pesos");
+
+  useEffect(() => {
+    if (subTabFinanzas !== "historial" || cotizaciones) return;
+    const pedir = (ruta: string) => fetch(`https://api.argentinadatos.com/v1/${ruta}`).then(r => { if (!r.ok) throw new Error(ruta); return r.json(); });
+    Promise.all([pedir("cotizaciones/dolares/blue"), pedir("finanzas/indices/inflacion")])
+      .then(([blue, ipc]) => { setCotizaciones({ blue, ipc }); setErrorCotizaciones(false); })
+      .catch(() => setErrorCotizaciones(true));
+  }, [subTabFinanzas, cotizaciones]);
   const [mapaMedicionesAbierto, setMapaMedicionesAbierto] = useState(false);
   const [filtroSocioMediciones, setFiltroSocioMediciones] = useState("Todos");
 
@@ -327,10 +384,33 @@ export default function DashboardAgrimensura() {
     return () => clearInterval(intervalo);
   }, [catastro]);
 
+  // El estado del SCIT se muestra en todas las pantallas, así que se actualiza solo (también cuando el otro socio
+  // lo cambia desde la app o desde Telegram) y al volver a la pestaña del navegador.
+  useEffect(() => {
+    if (!session) return;
+    const refrescar = async () => {
+      const { data } = await supabase.from("estado_catastro").select("*").limit(1);
+      if (!data || data.length === 0) return;
+      const nuevo = { usuario: data[0].usuario, fecha: data[0].fecha_actualizacion, liberadoPor: data[0].liberado_por || "", fechaLiberacion: data[0].fecha_liberacion || "" };
+      setCatastro((prev) => JSON.stringify(prev) === JSON.stringify(nuevo) ? prev : nuevo);
+    };
+    const intervalo = setInterval(refrescar, 10000);
+    const alVolver = () => { if (document.visibilityState === "visible") refrescar(); };
+    document.addEventListener("visibilitychange", alVolver);
+    return () => { clearInterval(intervalo); document.removeEventListener("visibilitychange", alVolver); };
+  }, [session]);
+
   const cargarDatos = async () => {
     const { data: dataTrabajos } = await supabase.from("trabajos_curso").select("*").order("id", { ascending: true });
     const { data: dataFinanzas } = await supabase.from("finanzas").select("*").eq("liquidado", false);
-    const { data: dataHistorial } = await supabase.from("finanzas").select("*").eq("liquidado", true);
+    // El historial ya supera los 1000 registros que Supabase devuelve por consulta: se trae de a páginas.
+    let dataHistorial: any[] | null = [];
+    for (let desde = 0; ; desde += 1000) {
+      const { data, error } = await supabase.from("finanzas").select("*").eq("liquidado", true).order("fecha_carga").order("id").range(desde, desde + 999);
+      if (error) { dataHistorial = null; break; }
+      dataHistorial.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
     const { data: dataCatastro } = await supabase.from("estado_catastro").select("*").limit(1);
     
     if (dataTrabajos) {
@@ -363,6 +443,18 @@ export default function DashboardAgrimensura() {
     } catch (error) { console.error(error); }
   };
 
+  // Quién está usando la app, según la sesión iniciada.
+  const miNombre = NOMBRE_POR_EMAIL[session?.user?.email || ""] || session?.user?.email || "";
+  // Encargado por defecto al cargar expedientes o finanzas: quien tiene la sesión iniciada.
+  const miEncargado = miNombre === "Bruno" ? "Bruno" : "Leo";
+  useEffect(() => {
+    if (!session) return;
+    if (!editandoTrabajoId) setNuevoTrabajo(prev => (prev.encargado === miEncargado ? prev : { ...prev, encargado: miEncargado }));
+    if (!editandoFinanzaId) setNuevaFinanza(prev => (prev.encargado === miEncargado ? prev : { ...prev, encargado: miEncargado }));
+    // Solo cuando cambia quién tiene la sesión (no cada vez que se renueva), para no pisar un encargado elegido a mano.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [miEncargado]);
+
   const tomarCatastro = async (nombre: string) => {
     const nuevaFecha = new Date().toISOString();
     await supabase.from("estado_catastro").update({ usuario: nombre, fecha_actualizacion: nuevaFecha }).eq("id", 1);
@@ -371,16 +463,18 @@ export default function DashboardAgrimensura() {
   };
 
   const liberarCatastro = async () => {
+    // Se puede liberar aunque figure a nombre del otro (por ejemplo si se olvidó de hacerlo), pero se confirma.
+    const delOtro = catastro.usuario !== "Libre" && catastro.usuario !== miNombre;
+    if (delOtro && !confirm(`El SCIT figura en uso por ${catastro.usuario}. ¿Liberarlo igual?`)) return;
     const ahora = new Date().toISOString();
-    const email = session?.user?.email || "";
     await supabase.from("estado_catastro").update({
       usuario: "Libre",
       fecha_actualizacion: ahora,
-      liberado_por: NOMBRE_POR_EMAIL[email] || email,
+      liberado_por: miNombre,
       fecha_liberacion: ahora
     }).eq("id", 1);
     cargarDatos();
-    await enviarTelegram(`🟢 *SISTEMA LIBERADO*\n\nEl sistema SCIT ya está disponible nuevamente.`);
+    await enviarTelegram(`🟢 *SISTEMA LIBERADO*\n\nEl sistema SCIT ya está disponible nuevamente.${delOtro ? `\n(Lo liberó ${miNombre}; figuraba a nombre de ${catastro.usuario}.)` : ""}`);
   };
 
   const formatearPlata = (monto: any) => new Intl.NumberFormat("es-AR").format(Number(monto));
@@ -388,8 +482,16 @@ export default function DashboardAgrimensura() {
   
   const actualizarValoresFinanza = (campo: string, valor: string) => {
     const siguiente: any = { ...nuevaFinanza, [campo]: valor };
-    // Al cargar un expediente nuevo, el título y el SET se sugieren solos en los REP (y no en un saldo).
-    if (campo === 'tramite' && !editandoFinanzaId && nuevaFinanza.tipoPago === "entrega") { const esREP = valor.toUpperCase().includes("REP"); siguiente.cantTitulo = esREP ? 1 : 0; siguiente.cantSet = esREP ? 1 : 0; }
+    // Al cargar un expediente nuevo, los aportes y los gastos se sugieren según el tipo (y no en un saldo).
+    if (campo === 'tramite' && !editandoFinanzaId && nuevaFinanza.tipoPago === "entrega") {
+      const antes = sugeridosPorTramite(nuevaFinanza.tramite), ahora = sugeridosPorTramite(valor);
+      siguiente.cantTitulo = ahora.cantTitulo;
+      siguiente.cantSet = ahora.cantSet;
+      // Aportes y certificado solo se pisan si cambia lo sugerido, para no borrar lo cargado a mano.
+      if (ahora.cantCert !== antes.cantCert) siguiente.cantCert = ahora.cantCert;
+      if (ahora.caja !== antes.caja) siguiente.caja = ahora.caja;
+      if (ahora.colegio !== antes.colegio) siguiente.colegio = ahora.colegio;
+    }
     setNuevaFinanza(siguiente);
   };
 
@@ -604,7 +706,7 @@ export default function DashboardAgrimensura() {
       if (error) { alert(`Error al guardar: ${error.message}`); return; }
     }
     
-    setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: "Leo", ubicacion: "", lat: "", lng: "" });
+    setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: miEncargado, ubicacion: "", lat: "", lng: "" });
     setPartidaInput("");
     setErrorPartida("");
     cargarDatos();
@@ -655,7 +757,27 @@ export default function DashboardAgrimensura() {
     const fase = (faseEtapa(t, id) + 1) % (columnas.length + 1);
     const cambios = Object.fromEntries(columnas.map((c, i) => [c, i < fase]));
     setTrabajosActivos(prev => prev.map(x => x.id === t.id ? { ...x, ...cambios } : x));
+    // Aportes generados = se generó el expediente: si todavía no tiene número, se pide.
+    if (id === 'e_aportes_generados' && fase === 1 && !t.nro_expediente) pedirNroExpediente(t);
     await supabase.from("trabajos_curso").update(cambios).eq("id", t.id);
+  };
+
+  const pedirNroExpediente = (t: any) => setPidiendoNroExpediente({ id: t.id, nombre: t.tipo ? `${t.tipo} - ${t.propietario}` : t.nombre_expediente, valor: t.nro_expediente || "" });
+
+  const guardarNroExpediente = async (e: any) => {
+    e.preventDefault();
+    if (!pidiendoNroExpediente) return;
+    const { id, valor } = pidiendoNroExpediente;
+    const nuevo = valor.trim() || null;
+    const anterior = trabajosActivos.find((t: any) => t.id === id)?.nro_expediente || null;
+    setPidiendoNroExpediente(null);
+    if (nuevo === anterior) return;
+    setTrabajosActivos(prev => prev.map(x => x.id === id ? { ...x, nro_expediente: nuevo } : x));
+    const { error } = await supabase.from("trabajos_curso").update({ nro_expediente: nuevo }).eq("id", id);
+    if (error) {
+      setTrabajosActivos(prev => prev.map(x => x.id === id ? { ...x, nro_expediente: anterior } : x));
+      alert(`No se pudo guardar el N° de expediente: ${error.message}`);
+    }
   };
 
   const toggleEstadoIngresado = async (t: any) => {
@@ -772,8 +894,20 @@ export default function DashboardAgrimensura() {
     
     const invitados = "leandroscolari14@gmail.com,brunoverga13@gmail.com";
     const ubicacion = t.ubicacion || "Santa Fe, Argentina";
-    
-    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(titulo)}&dates=${f(fechaInicio)}/${f(fechaFin)}&location=${encodeURIComponent(ubicacion)}&details=${encodeURIComponent(`Medición coordinada para expediente de agrimensura.`)}&add=${invitados}`;
+
+    // Calendar no toma unas coordenadas como dirección, pero sí vuelve clickeable cualquier link de la descripción:
+    // se agregan los links a Google Maps (ver el punto y cómo llegar), que abren directo la app de mapas.
+    const tienePunto = Number.isFinite(parseFloat(t.lat)) && Number.isFinite(parseFloat(t.lng));
+    const destino = tienePunto ? `${t.lat},${t.lng}` : (t.ubicacion || "");
+    const linkMapa = tienePunto ? urlGoogleMaps(t.lat, t.lng) : (destino ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(destino)}` : "");
+    const linkComoLlegar = destino ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destino)}` : "";
+    const detalle = [
+      "Medición coordinada para expediente de agrimensura.",
+      linkMapa && `📍 Ver en Google Maps: ${linkMapa}`,
+      linkComoLlegar && `🚗 Cómo llegar: ${linkComoLlegar}`,
+    ].filter(Boolean).join("\n\n");
+
+    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(titulo)}&dates=${f(fechaInicio)}/${f(fechaFin)}&location=${encodeURIComponent(ubicacion)}&details=${encodeURIComponent(detalle)}&add=${invitados}`;
   };
 
   const guardarFinanza = async (e: any) => {
@@ -798,7 +932,7 @@ export default function DashboardAgrimensura() {
       : await supabase.from("finanzas").insert([datosGuardar]);
     if (error) { alert(`No se pudo guardar el registro: ${error.message}`); return; }
     setEditandoFinanzaId(null);
-    setNuevaFinanza(estadoFinanzaInicial);
+    setNuevaFinanza({ ...estadoFinanzaInicial, encargado: miEncargado });
     cargarDatos();
     setTimeout(() => { tipoInputRef.current?.focus(); }, 100);
   };
@@ -845,6 +979,76 @@ export default function DashboardAgrimensura() {
     alert("¡Semana liquidada y respaldada con éxito!");
   };
 
+  const cargarRevisionesPlanos = async () => {
+    const { data } = await supabase.from("revisiones_planos").select("*").order("creado_en", { ascending: false });
+    if (data) setRevisionesPlanos(data);
+    setRevisionesPlanosCargadas(true);
+  };
+
+  const revisarPlano = async () => {
+    if (!archivoPlano) { setErrorPlano("Seleccioná un archivo PDF primero."); return; }
+    setErrorPlano("");
+    setRevisandoPlano(true);
+    setResultadoPlanoActual(null);
+    let rutaAntecedente = "";
+    try {
+      // Vercel limita el envío a 4,5 MB en total; se avisa antes de mandar.
+      const pesoTotal = [archivoPlano, archivoEscritura, archivoSet].reduce((suma, a) => suma + (a?.size || 0), 0);
+      if (pesoTotal > 4.2 * 1024 * 1024) throw new Error(`El plano, la escritura y el set pesan ${(pesoTotal / 1024 / 1024).toFixed(1)} MB y el máximo es 4 MB entre los tres. Usá versiones más livianas o solo las hojas necesarias de la escritura.`);
+      if (archivoAntecedente && archivoAntecedente.size > 15 * 1024 * 1024) throw new Error(`El plano antecedente pesa ${(archivoAntecedente.size / 1024 / 1024).toFixed(1)} MB y el máximo es 15 MB.`);
+
+      const { data: dataSesion } = await supabase.auth.getSession();
+      const accessToken = dataSesion.session?.access_token;
+      if (!accessToken) throw new Error("La sesión venció. Volvé a iniciar sesión.");
+
+      const formData = new FormData();
+      formData.append("archivo", archivoPlano);
+      if (archivoEscritura) formData.append("escritura", archivoEscritura);
+      if (archivoSet) formData.append("set", archivoSet);
+      // El antecedente es un escaneo pesado: va por Storage y se borra al terminar.
+      if (archivoAntecedente) {
+        const ruta = `${Date.now()}_antecedente.pdf`;
+        const { error: errorAntecedente } = await supabase.storage.from("planos").upload(ruta, archivoAntecedente, { contentType: "application/pdf" });
+        if (errorAntecedente) throw new Error(`No se pudo subir el plano antecedente: ${errorAntecedente.message}`);
+        rutaAntecedente = ruta;
+        formData.append("antecedente_ruta", ruta);
+        formData.append("antecedente_nombre", archivoAntecedente.name);
+      }
+      const respAnalisis = await fetch("/api/revisar-plano", { method: "POST", headers: { Authorization: `Bearer ${accessToken}` }, body: formData });
+      const resultado = await respAnalisis.json().catch(() => ({ error: respAnalisis.status === 413 ? "Los archivos son demasiado pesados." : "No se pudo analizar el plano." }));
+      if (!respAnalisis.ok) throw new Error(resultado.error || "No se pudo analizar el plano.");
+
+      const nombreArchivo = `${Date.now()}_${archivoPlano.name}`;
+      const { error: uploadError } = await supabase.storage.from("planos").upload(nombreArchivo, archivoPlano);
+      if (uploadError) throw new Error(`Se analizó el plano pero no se pudo guardar el archivo: ${uploadError.message}`);
+      const { data: publicUrlData } = supabase.storage.from("planos").getPublicUrl(nombreArchivo);
+
+      const datosGuardar = {
+        expediente_id: expedientePlano || null,
+        nombre_archivo: archivoPlano.name,
+        archivo_url: publicUrlData.publicUrl,
+        revisor: session.user.email,
+        resultado,
+      };
+      const { error: insertError } = await supabase.from("revisiones_planos").insert([datosGuardar]);
+      if (insertError) throw new Error(`Se analizó el plano pero no se pudo guardar el historial: ${insertError.message}`);
+
+      setResultadoPlanoActual(resultado);
+      setArchivoPlano(null);
+      setArchivoEscritura(null);
+      setArchivoSet(null);
+      setArchivoAntecedente(null);
+      setClaveArchivosPlano(k => k + 1);
+      setExpedientePlano("");
+      await cargarRevisionesPlanos();
+    } catch (err: any) {
+      setErrorPlano(err.message || "Error al revisar el plano.");
+    } finally {
+      if (rutaAntecedente) await supabase.storage.from("planos").remove([rutaAntecedente]);
+      setRevisandoPlano(false);
+    }
+  };
+
   const reabrirSemana = async (fechaKey: string) => { if (finanzas.length > 0) return alert("Liquidá la actual primero."); if (confirm("¿Reabrir?")) { if (fechaKey === "anterior") await supabase.from("finanzas").update({ liquidado: false }).is("fecha_liquidacion", null).eq("liquidado", true); else await supabase.from("finanzas").update({ liquidado: false }).eq("fecha_liquidacion", fechaKey); await cargarDatos(); setSubTabFinanzas("actual"); } };
   const eliminarSemana = async (fechaKey: string) => { if (confirm("¿Borrar historial?")) { if (fechaKey === "anterior") await supabase.from("finanzas").delete().is("fecha_liquidacion", null).eq("liquidado", true); else await supabase.from("finanzas").delete().eq("fecha_liquidacion", fechaKey); cargarDatos(); } };
 
@@ -852,7 +1056,10 @@ export default function DashboardAgrimensura() {
     if (f.es_gasto_5050) return { totalAportes: Number(f.caja), limpioLeo: 0, limpioBruno: 0 };
     const totalAportes = Number(f.caja) + Number(f.colegio) + Number(f.extra_leo || 0) + Number(f.extra_bruno || 0);
     const limpio = Number(f.ingreso_total) - totalAportes;
-    return { totalAportes: Math.round(totalAportes), limpioLeo: Math.round(f.encargado === "Leo" ? limpio * 0.70 : limpio * 0.30), limpioBruno: Math.round(f.encargado === "Bruno" ? limpio * 0.70 : limpio * 0.30) };
+    // Parte del encargado: 70% hoy. Los registros históricos guardan el porcentaje que regía entonces.
+    const parte = Number(f.porcentaje_encargado ?? 70) / 100;
+    const otra = (100 - Number(f.porcentaje_encargado ?? 70)) / 100;
+    return { totalAportes: Math.round(totalAportes), limpioLeo: Math.round(limpio * (f.encargado === "Leo" ? parte : otra)), limpioBruno: Math.round(limpio * (f.encargado === "Bruno" ? parte : otra)) };
   };
 
   const generarResumen = (lista: any[]) => {
@@ -870,7 +1077,10 @@ export default function DashboardAgrimensura() {
         if (f.encargado === "Leo") cobradoLeo += Number(f.ingreso_total); else cobradoBruno += Number(f.ingreso_total);
       }
     });
-    return { cobradoLeo, limpioLeoTotal: gananciaPuraLeo, gastosLeo: gastosSalientesLeo, balanceLeo: (cobradoLeo - gastosSalientesLeo) - (gananciaPuraLeo - deuda5050Leo), cobradoBruno, limpioBrunoTotal: gananciaPuraBruno, gastosBruno: gastosSalientesBruno, balanceBruno: (cobradoBruno - gastosSalientesBruno) - (gananciaPuraBruno - deuda5050Bruno) };
+    // El limpio de cada uno descuenta todos los gastos: los del trámite (ya restados en cada expediente) y la mitad de los gastos 50/50.
+    const limpioLeoNeto = gananciaPuraLeo - deuda5050Leo;
+    const limpioBrunoNeto = gananciaPuraBruno - deuda5050Bruno;
+    return { cobradoLeo, limpioLeoTotal: Math.round(limpioLeoNeto), gastosLeo: gastosSalientesLeo, balanceLeo: (cobradoLeo - gastosSalientesLeo) - limpioLeoNeto, cobradoBruno, limpioBrunoTotal: Math.round(limpioBrunoNeto), gastosBruno: gastosSalientesBruno, balanceBruno: (cobradoBruno - gastosSalientesBruno) - limpioBrunoNeto };
   };
 
   const resumenActual = generarResumen(finanzas);
@@ -943,6 +1153,109 @@ export default function DashboardAgrimensura() {
   };
 
   const historialAgrupado = agruparHistorial(historial);
+
+  const fechaLocal = (fecha: string) => new Date(fecha).toLocaleDateString("sv-SE", { timeZone: "America/Argentina/Cordoba" });
+  // Dólar blue (venta) del día de la liquidación, o el último anterior.
+  const dolarDe = (fecha: string) => {
+    if (!cotizaciones) return 0;
+    const dia = fechaLocal(fecha);
+    for (let i = cotizaciones.blue.length - 1; i >= 0; i--) if (cotizaciones.blue[i].fecha <= dia) return Number(cotizaciones.blue[i].venta);
+    return 0;
+  };
+  // Cuánto hay que multiplicar un peso de ese mes para llevarlo a pesos del último mes con inflación publicada.
+  const ajusteInflacion = (fecha: string) => {
+    const mes = fechaLocal(fecha).slice(0, 7);
+    return (cotizaciones?.ipc || []).reduce((f: number, i: any) => (i.fecha.slice(0, 7) > mes ? f * (1 + Number(i.valor) / 100) : f), 1);
+  };
+  // Totales de una lista del historial, convirtiendo semana por semana a la moneda elegida.
+  const totalesDe = (lista: any[], moneda: "pesos" | "usd" | "hoy") => {
+    const semanas: Record<string, any[]> = {};
+    lista.forEach((f: any) => { (semanas[f.fecha_liquidacion || ""] ||= []).push(f); });
+    const t = { ingresos: 0, gastos: 0, limpio: 0, leo: 0, bruno: 0, pase: 0 };
+    Object.entries(semanas).forEach(([fecha, items]) => {
+      const r = generarResumen(items);
+      const factor = moneda === "pesos" || !fecha ? 1 : moneda === "usd" ? 1 / (dolarDe(fecha) || Infinity) : ajusteInflacion(fecha);
+      t.ingresos += (r.cobradoLeo + r.cobradoBruno) * factor;
+      t.gastos += (r.gastosLeo + r.gastosBruno) * factor;
+      t.limpio += (r.limpioLeoTotal + r.limpioBrunoTotal) * factor;
+      t.leo += r.limpioLeoTotal * factor;
+      t.bruno += r.limpioBrunoTotal * factor;
+      t.pase += r.balanceLeo * factor;
+    });
+    return t;
+  };
+  const monedaActiva = cotizaciones ? monedaHistorial : "pesos";
+  const formatearMoneda = (monto: number) => `${monedaActiva === "usd" ? "US$ " : "$"}${formatearPlata(Math.round(monto))}`;
+
+  // Balance de todo lo liquidado, año por año, en pesos, en dólares o en pesos de hoy.
+  const renderBalanceGeneral = () => {
+    const anios = Object.keys(historialAgrupado).sort((a, b) => b.localeCompare(a));
+    if (anios.length === 0) return null;
+    const filas = [
+      ...anios.map(anio => ({ nombre: anio, t: totalesDe(Object.values(historialAgrupado[anio]).flatMap((m: any) => Object.values(m).flat()), monedaActiva) })),
+      { nombre: "Total", t: totalesDe(historial, monedaActiva) },
+    ];
+    return (
+      <div className="bg-[#1A1A1A] rounded-xl border border-zinc-800 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-black tracking-widest text-white uppercase text-sm">Balance general</h4>
+          <div className="flex gap-1">
+            {([["pesos", "Pesos"], ["usd", "Dólares"], ["hoy", "Pesos de hoy"]] as const).map(([id, nombre]) => (
+              <button key={id} type="button" onClick={() => setMonedaHistorial(id)} disabled={id !== "pesos" && !cotizaciones}
+                className={`px-3 py-1 rounded text-[10px] font-bold uppercase tracking-wider border disabled:opacity-40 ${monedaActiva === id ? "bg-[#727A4E] border-[#8B9461] text-white" : "border-zinc-700 text-zinc-400 hover:text-white"}`}>{nombre}</button>
+            ))}
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-right whitespace-nowrap">
+            <thead>
+              <tr className="text-[9px] uppercase tracking-widest text-[#727A4E]">
+                {["Año", "Ingresos", "Gastos", "Limpio total", "Limpio Leo", "Limpio Bruno"].map(c => <th key={c} className="py-1 px-2 first:text-left font-black">{c}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {filas.map(({ nombre, t }) => (
+                <tr key={nombre} className={`border-t border-zinc-800 ${nombre === "Total" ? "text-white font-black" : "text-zinc-300 font-bold"}`}>
+                  <td className="py-1.5 px-2 text-left">{nombre}</td>
+                  {[t.ingresos, t.gastos, t.limpio, t.leo, t.bruno].map((monto, i) => <td key={i} className="py-1.5 px-2">{formatearMoneda(monto)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[10px] text-zinc-500">
+          {errorCotizaciones && !cotizaciones ? "No se pudo traer la cotización: se muestran solo pesos."
+            : monedaActiva === "usd" ? "Cada semana convertida al dólar blue (venta) del día en que se liquidó."
+            : monedaActiva === "hoy" ? "Cada semana ajustada por inflación (IPC) hasta el último mes publicado."
+            : "Solo semanas ya liquidadas."}
+        </p>
+      </div>
+    );
+  };
+
+  // Totales de un año o un mes del historial: lo que entró, los gastos y lo limpio de cada uno.
+  // El neto que se pasaron solo se muestra por mes: en el total del año no dice mucho.
+  const renderTotales = (lista: any[], conPase = false) => {
+    const t = totalesDe(lista, monedaActiva);
+    const datos: [string, number][] = [
+      ["Ingresos", t.ingresos],
+      ["Gastos", t.gastos],
+      ["Limpio total", t.limpio],
+      ["Limpio Leo", t.leo],
+      ["Limpio Bruno", t.bruno],
+    ];
+    if (conPase) datos.push([t.pase >= 0 ? "Leo pasó a Bruno" : "Bruno pasó a Leo", Math.abs(t.pase)]);
+    return (
+      <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 ${conPase ? "" : "lg:grid-cols-5"}`}>
+        {datos.map(([nombre, monto]) => (
+          <div key={nombre} className="bg-[#222] border border-zinc-800 rounded-lg p-2">
+            <span className="block text-[9px] font-black tracking-widest uppercase text-[#727A4E]">{nombre}</span>
+            <span className="text-sm font-black text-white">{formatearMoneda(monto)}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const buscandoHistorial = busquedaHistorial.trim() !== "";
   const palabrasHistorial = normalizarTexto(busquedaHistorial).split(/\s+/).filter(Boolean);
@@ -1037,6 +1350,12 @@ export default function DashboardAgrimensura() {
               </button>
             )}
             {t.ubicacion && <div className="text-[10px] text-zinc-500 mt-0.5 truncate max-w-[240px]">📍 {t.ubicacion}</div>}
+            {(t.nro_expediente || t.e_aportes_generados) && (
+              <button type="button" onClick={() => pedirNroExpediente(t)} title="Tocá para editar el N° de expediente"
+                className={`block text-left text-[10px] mt-0.5 hover:text-zinc-300 ${t.nro_expediente ? 'text-zinc-500' : 'italic text-zinc-600'}`}>
+                {t.nro_expediente ? `📄 Expte. ${t.nro_expediente}` : '+ N° de expediente'}
+              </button>
+            )}
           </div>
 
           <div className="flex-1 min-w-0">
@@ -1149,6 +1468,10 @@ export default function DashboardAgrimensura() {
       setTrabajoResaltadoId(null);
     }, 2500);
   };
+
+  useEffect(() => {
+    if (activeTab === "planos" && !revisionesPlanosCargadas) cargarRevisionesPlanos();
+  }, [activeTab, revisionesPlanosCargadas]);
 
   useEffect(() => {
     if (activeTab !== "dashboard") return;
@@ -1415,9 +1738,30 @@ export default function DashboardAgrimensura() {
           <button onClick={() => setActiveTab("dashboard")} className={`px-3 py-2 md:px-5 md:py-2.5 rounded-md font-bold tracking-wider uppercase text-[10px] md:text-xs transition-all flex-grow sm:flex-grow-0 ${activeTab === "dashboard" ? "bg-[#727A4E] text-white shadow-md" : "bg-transparent text-zinc-500 hover:text-white border border-zinc-800 hover:border-[#727A4E]"}`}>📊 Dashboard</button>
           <button onClick={() => setActiveTab("finanzas")} className={`px-3 py-2 md:px-5 md:py-2.5 rounded-md font-bold tracking-wider uppercase text-[10px] md:text-xs transition-all flex-grow sm:flex-grow-0 ${activeTab === "finanzas" ? "bg-[#727A4E] text-white shadow-md" : "bg-transparent text-zinc-500 hover:text-white border border-zinc-800 hover:border-[#727A4E]"}`}>Finanzas</button>
           <button onClick={() => setActiveTab("catastro")} className={`px-3 py-2 md:px-5 md:py-2.5 rounded-md font-bold tracking-wider uppercase text-[10px] md:text-xs transition-all flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 ${activeTab === "catastro" ? "bg-white text-[#1A1A1A] shadow-md" : "bg-[#222222] text-[#727A4E] hover:bg-[#333] border border-[#727A4E]/30"}`}>🔑 SCIT</button>
+          <button onClick={() => setActiveTab("planos")} className={`px-3 py-2 md:px-5 md:py-2.5 rounded-md font-bold tracking-wider uppercase text-[10px] md:text-xs transition-all flex-grow sm:flex-grow-0 ${activeTab === "planos" ? "bg-[#727A4E] text-white shadow-md" : "bg-transparent text-zinc-500 hover:text-white border border-zinc-800 hover:border-[#727A4E]"}`}>📐 Planos</button>
           <button onClick={cerrarSesion} className="px-3 py-2 md:px-4 md:py-2.5 rounded-md font-bold tracking-wider uppercase text-[10px] md:text-xs bg-red-900/30 text-red-400 hover:bg-red-900/60 border border-red-800/50 transition-all" title="Cerrar Sesión">🚪 Salir</button>
         </div>
       </header>
+
+      {/* ESTADO DEL SCIT (siempre visible) */}
+      <div className={`mb-6 md:mb-8 rounded-xl border-2 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3 ${catastro.usuario === "Libre" ? "bg-green-950/40 border-green-600/60" : "bg-red-950/50 border-red-500/70"}`}>
+        <div className="flex-1 min-w-0">
+          <div className={`font-black uppercase tracking-widest text-sm md:text-base ${catastro.usuario === "Libre" ? "text-green-400" : "text-red-400"}`}>
+            {catastro.usuario === "Libre" ? "✅ SCIT libre" : `🚫 SCIT en uso por ${catastro.usuario}${catastro.usuario === miNombre ? " (vos)" : ""}`}
+            {catastro.usuario !== "Libre" && tiempoUso && <span className="ml-3 text-zinc-200 font-bold normal-case tracking-normal">⏱️ {tiempoUso}</span>}
+          </div>
+          {catastro.fechaLiberacion && (
+            <div className="text-[11px] md:text-xs text-zinc-400 mt-0.5">
+              🔓 Última liberación: {new Date(catastro.fechaLiberacion).toLocaleString("es-AR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })} hs{catastro.liberadoPor ? ` · por ${catastro.liberadoPor}` : ""}
+            </div>
+          )}
+        </div>
+        {catastro.usuario === "Libre" ? (
+          <button onClick={() => tomarCatastro(miNombre)} className="bg-[#727A4E] hover:bg-[#8B9461] text-white font-black text-xs md:text-sm px-6 py-2.5 rounded-lg uppercase tracking-widest shadow-md whitespace-nowrap">🙋‍♂️ Usar SCIT</button>
+        ) : (
+          <button onClick={liberarCatastro} className="bg-green-600 hover:bg-green-700 text-white font-black text-xs md:text-sm px-6 py-2.5 rounded-lg uppercase tracking-widest shadow-md whitespace-nowrap">🔓 Liberar SCIT</button>
+        )}
+      </div>
 
       {/* PESTAÑA: DASHBOARD & MAPA */}
       {activeTab === "dashboard" && (
@@ -1609,6 +1953,24 @@ export default function DashboardAgrimensura() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* VENTANA: N° DE EXPEDIENTE */}
+      {pidiendoNroExpediente && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+          <form onSubmit={guardarNroExpediente} className="bg-[#1A1A1A] border border-zinc-700 p-6 rounded-xl max-w-sm w-full space-y-4 shadow-2xl">
+            <h3 className="font-black text-white text-base tracking-widest uppercase border-b border-zinc-800 pb-2">N° de expediente</h3>
+            <p className="text-xs text-zinc-400">{pidiendoNroExpediente.nombre}</p>
+            <input autoFocus type="text" value={pidiendoNroExpediente.valor} placeholder="Número de expediente"
+              onChange={e => setPidiendoNroExpediente({ ...pidiendoNroExpediente, valor: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Escape') setPidiendoNroExpediente(null); }}
+              className="w-full bg-[#222] border border-zinc-700 text-white p-3 rounded text-sm font-bold focus:outline-none focus:border-[#727A4E]" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPidiendoNroExpediente(null)} className="px-4 py-2 rounded text-xs tracking-widest font-bold text-zinc-300 bg-zinc-800 hover:bg-zinc-700 uppercase">Después</button>
+              <button type="submit" className="px-5 py-2 rounded text-xs tracking-widest font-black text-white bg-[#727A4E] hover:bg-[#8B9461] uppercase">Guardar</button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -1822,40 +2184,32 @@ export default function DashboardAgrimensura() {
                 </div>
 
                 <div className="flex justify-end gap-2 mt-2">
-                  {editandoTrabajoId && <button type="button" onClick={() => {setEditandoTrabajoId(null); setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: "Leo", ubicacion: "", lat: "", lng: "" }); setPartidaInput(""); setErrorPartida("");}} className="px-6 py-3 rounded-md font-bold tracking-widest text-zinc-300 bg-zinc-800 hover:bg-zinc-700 uppercase text-xs">Cancelar</button>}
+                  {editandoTrabajoId && <button type="button" onClick={() => {setEditandoTrabajoId(null); setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: miEncargado, ubicacion: "", lat: "", lng: "" }); setPartidaInput(""); setErrorPartida("");}} className="px-6 py-3 rounded-md font-bold tracking-widest text-zinc-300 bg-zinc-800 hover:bg-zinc-700 uppercase text-xs">Cancelar</button>}
                   <button type="submit" className={`px-8 py-3 rounded-md font-bold tracking-widest text-white uppercase text-xs transition-colors ${editandoTrabajoId ? 'bg-orange-600 hover:bg-orange-500' : 'bg-[#727A4E] hover:bg-[#8B9461]'}`}>{editandoTrabajoId ? "Guardar Cambios" : "Agregar Expediente"}</button>
                 </div>
               </form>
 
               <div className="space-y-6">
                 
-                {/* SECCIÓN EXPEDIENTES LEO */}
-                <div className="bg-[#1A1A1A] rounded-xl shadow-lg overflow-hidden border border-zinc-800">
-                  <div onClick={() => setLeoAbierto(!leoAbierto)} className="bg-[#222222] p-4 border-b border-zinc-800 flex justify-between cursor-pointer hover:bg-[#2A2A2A] transition-colors select-none">
-                    <h3 className="font-bold text-white tracking-widest uppercase text-sm flex items-center gap-2"><span className="text-[#727A4E] text-xs">{leoAbierto ? '▼' : '▶'}</span> Expedientes Leo</h3>
-                    <span className="text-[#727A4E] font-bold text-sm bg-[#111] px-3 py-1 rounded-full border border-zinc-700">{trabajosLeo.length} Activos</span>
-                  </div>
-                  
-                  {leoAbierto && (
-                    <div>
-                      {trabajosLeo.map((t: any) => renderTarjetaTrabajo(t))}
+                {/* SECCIONES DE EXPEDIENTES: arriba la de quien tiene la sesión iniciada */}
+                {(miEncargado === "Bruno" ? ["Bruno", "Leo"] : ["Leo", "Bruno"]).map(socio => {
+                  const abierto = socio === "Leo" ? leoAbierto : brunoAbierto;
+                  const alternar = () => (socio === "Leo" ? setLeoAbierto(!leoAbierto) : setBrunoAbierto(!brunoAbierto));
+                  const lista = socio === "Leo" ? trabajosLeo : trabajosBruno;
+                  return (
+                    <div key={socio} className="bg-[#1A1A1A] rounded-xl shadow-lg overflow-hidden border border-zinc-800">
+                      <div onClick={alternar} className="bg-[#222222] p-4 border-b border-zinc-800 flex justify-between cursor-pointer hover:bg-[#2A2A2A] transition-colors select-none">
+                        <h3 className="font-bold text-white tracking-widest uppercase text-sm flex items-center gap-2"><span className="text-[#727A4E] text-xs">{abierto ? '▼' : '▶'}</span> Expedientes {socio}</h3>
+                        <span className="text-[#727A4E] font-bold text-sm bg-[#111] px-3 py-1 rounded-full border border-zinc-700">{lista.length} Activos</span>
+                      </div>
+                      {abierto && (
+                        <div>
+                          {lista.map((t: any) => renderTarjetaTrabajo(t))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-
-                {/* SECCIÓN EXPEDIENTES BRUNO */}
-                <div className="bg-[#1A1A1A] rounded-xl shadow-lg overflow-hidden border border-zinc-800">
-                  <div onClick={() => setBrunoAbierto(!brunoAbierto)} className="bg-[#222222] p-4 border-b border-zinc-800 flex justify-between cursor-pointer hover:bg-[#2A2A2A] transition-colors select-none">
-                    <h3 className="font-bold text-white tracking-widest uppercase text-sm flex items-center gap-2"><span className="text-[#727A4E] text-xs">{brunoAbierto ? '▼' : '▶'}</span> Expedientes Bruno</h3>
-                    <span className="text-[#727A4E] font-bold text-sm bg-[#111] px-3 py-1 rounded-full border border-zinc-700">{trabajosBruno.length} Activos</span>
-                  </div>
-                  
-                  {brunoAbierto && (
-                    <div>
-                      {trabajosBruno.map((t: any) => renderTarjetaTrabajo(t))}
-                    </div>
-                  )}
-                </div>
+                  );
+                })}
 
               </div>
             </>
@@ -1986,10 +2340,7 @@ export default function DashboardAgrimensura() {
             )}
             <div className="flex flex-col sm:flex-row gap-4 justify-center mt-4">
               {catastro.usuario === "Libre" ? (
-                <>
-                  <button onClick={() => tomarCatastro("Leo")} className="bg-[#1A1A1A] hover:bg-[#333] text-white text-lg md:text-xl font-bold px-8 py-4 rounded-xl shadow-lg uppercase tracking-widest w-full sm:w-auto">🙋‍♂️ Usar (Leo)</button>
-                  <button onClick={() => tomarCatastro("Bruno")} className="bg-[#727A4E] hover:bg-[#5E653F] text-white text-lg md:text-xl font-bold px-8 py-4 rounded-xl shadow-lg uppercase tracking-widest w-full sm:w-auto">🙋‍♂️ Usar (Bruno)</button>
-                </>
+                <button onClick={() => tomarCatastro(miNombre)} className="bg-[#1A1A1A] hover:bg-[#333] text-white text-lg md:text-xl font-bold px-8 py-4 rounded-xl shadow-lg uppercase tracking-widest w-full sm:w-auto">🙋‍♂️ Usar ({miNombre})</button>
               ) : ( <button onClick={liberarCatastro} className="bg-green-600 hover:bg-green-700 text-white text-xl md:text-2xl font-black px-12 py-5 rounded-xl shadow-lg w-full uppercase tracking-widest">🔓 LIBERAR SISTEMA</button> )}
             </div>
           </div>
@@ -2056,7 +2407,7 @@ export default function DashboardAgrimensura() {
                     </>
                   )}
                   <div className="col-span-1 md:col-span-2 lg:col-span-4 flex flex-col sm:flex-row justify-end gap-3 mt-4">
-                    {editandoFinanzaId && (<button type="button" onClick={() => {setEditandoFinanzaId(null); setNuevaFinanza(estadoFinanzaInicial);}} className="w-full sm:w-auto px-6 py-3 rounded text-xs tracking-widest font-bold text-zinc-300 bg-zinc-800 hover:bg-zinc-700 uppercase">Cancelar</button>)}
+                    {editandoFinanzaId && (<button type="button" onClick={() => {setEditandoFinanzaId(null); setNuevaFinanza({ ...estadoFinanzaInicial, encargado: miEncargado });}} className="w-full sm:w-auto px-6 py-3 rounded text-xs tracking-widest font-bold text-zinc-300 bg-zinc-800 hover:bg-zinc-700 uppercase">Cancelar</button>)}
                     <button type="submit" className={`w-full sm:w-auto px-8 py-3 rounded text-white text-xs font-black tracking-widest uppercase shadow-md transition-colors ${editandoFinanzaId ? 'bg-orange-600 hover:bg-orange-500' : 'bg-[#727A4E] hover:bg-[#8B9461]'}`}>{editandoFinanzaId ? "GUARDAR" : "CARGAR"}</button>
                   </div>
                 </form>
@@ -2067,7 +2418,7 @@ export default function DashboardAgrimensura() {
                   <div className="text-center sm:text-left bg-[#1A1A1A] sm:bg-transparent p-4 sm:p-0 rounded-lg">
                     <h4 className="text-[#727A4E] font-black tracking-widest text-sm mb-3">RESUMEN LEO</h4>
                     <p className="text-sm mb-1 text-zinc-400">Cobrado: <span className="text-white font-medium">${formatearPlata(resumenActual.cobradoLeo)}</span></p>
-                    <p className="text-sm mb-1 text-zinc-400">Limpio Exp.: <span className="text-white font-medium">${formatearPlata(resumenActual.limpioLeoTotal)}</span></p>
+                    <p className="text-sm mb-1 text-zinc-400">Limpio: <span className="text-white font-medium">${formatearPlata(resumenActual.limpioLeoTotal)}</span></p>
                     <p className="text-sm border-b border-zinc-700 pb-2 mb-2 text-zinc-400">Pagado Gral: <span className="text-white font-medium">${formatearPlata(resumenActual.gastosLeo)}</span></p>
                     <p className={`font-black text-lg md:text-xl tracking-wide ${resumenActual.balanceLeo > 0 ? 'text-red-400' : 'text-[#A4B070]'}`}>
                       {resumenActual.balanceLeo > 0 ? `Pagar: $${formatearPlata(resumenActual.balanceLeo)}` : `A favor: $${formatearPlata(Math.abs(resumenActual.balanceLeo))}`}
@@ -2076,7 +2427,7 @@ export default function DashboardAgrimensura() {
                   <div className="text-center sm:text-left bg-[#1A1A1A] sm:bg-transparent p-4 sm:p-0 rounded-lg">
                     <h4 className="text-[#727A4E] font-black tracking-widest text-sm mb-3">RESUMEN BRUNO</h4>
                     <p className="text-sm mb-1 text-zinc-400">Cobrado: <span className="text-white font-medium">${formatearPlata(resumenActual.cobradoBruno)}</span></p>
-                    <p className="text-sm mb-1 text-zinc-400">Limpio Exp.: <span className="text-white font-medium">${formatearPlata(resumenActual.limpioBrunoTotal)}</span></p>
+                    <p className="text-sm mb-1 text-zinc-400">Limpio: <span className="text-white font-medium">${formatearPlata(resumenActual.limpioBrunoTotal)}</span></p>
                     <p className="text-sm border-b border-zinc-700 pb-2 mb-2 text-zinc-400">Pagado Gral: <span className="text-white font-medium">${formatearPlata(resumenActual.gastosBruno)}</span></p>
                     <p className={`font-black text-lg md:text-xl tracking-wide ${resumenActual.balanceBruno > 0 ? 'text-red-400' : 'text-[#A4B070]'}`}>
                       {resumenActual.balanceBruno > 0 ? `Pagar: $${formatearPlata(resumenActual.balanceBruno)}` : `A favor: $${formatearPlata(Math.abs(resumenActual.balanceBruno))}`}
@@ -2106,8 +2457,8 @@ export default function DashboardAgrimensura() {
                             <td className="p-4 text-zinc-400">{f.es_gasto_5050 ? <span className="font-bold text-zinc-300">Pagó {f.encargado}</span> : f.propietario}</td>
                             <td className={`p-4 font-black ${f.es_gasto_5050 || f.tipo_pago === "gastos" ? 'text-red-400' : 'text-[#A4B070]'}`}>${formatearPlata(f.es_gasto_5050 ? f.caja : f.tipo_pago === "gastos" ? partes.totalAportes : f.ingreso_total)}</td>
                             <td className="p-4 text-zinc-500">{f.es_gasto_5050 ? '-' : `$${formatearPlata(partes.totalAportes)}`}</td>
-                            <td className={`p-4 font-bold ${partes.limpioLeo < 0 ? 'text-red-500' : 'text-zinc-200'}`}>${f.es_gasto_5050 ? '$0' : formatearPlata(partes.limpioLeo)}</td>
-                            <td className={`p-4 font-bold ${partes.limpioBruno < 0 ? 'text-red-500' : 'text-zinc-200'}`}>${f.es_gasto_5050 ? '$0' : formatearPlata(partes.limpioBruno)}</td>
+                            <td className={`p-4 font-bold ${f.es_gasto_5050 || partes.limpioLeo < 0 ? 'text-red-500' : 'text-zinc-200'}`}>${formatearPlata(f.es_gasto_5050 ? -Math.round(Number(f.caja) / 2) : partes.limpioLeo)}</td>
+                            <td className={`p-4 font-bold ${f.es_gasto_5050 || partes.limpioBruno < 0 ? 'text-red-500' : 'text-zinc-200'}`}>${formatearPlata(f.es_gasto_5050 ? -Math.round(Number(f.caja) / 2) : partes.limpioBruno)}</td>
                             <td className="p-4 flex gap-3">
                               <button onClick={() => iniciarEdicionFinanza(f)} className="text-lg opacity-40 hover:opacity-100" title="Editar">✏️</button>
                               <button onClick={() => eliminarFinanza(f.id)} className="text-lg opacity-40 hover:opacity-100" title="Borrar">🗑️</button>
@@ -2125,6 +2476,7 @@ export default function DashboardAgrimensura() {
           {subTabFinanzas === "historial" && (
             <div className="space-y-4">
               <h3 className="text-lg font-black tracking-widest text-white mb-4 uppercase">Historial de Finanzas Liquidadas</h3>
+              {!buscandoHistorial && renderBalanceGeneral()}
 
               <div className="bg-[#1A1A1A] rounded-xl border border-zinc-800 p-4 space-y-3">
                 <div className="flex flex-col w-full sm:w-72">
@@ -2183,6 +2535,7 @@ export default function DashboardAgrimensura() {
 
                         {anioFinAbierto && (
                           <div className="p-3 space-y-3">
+                            {!buscandoHistorial && renderTotales(Object.values(historialAgrupado[anio]).flatMap((m: any) => Object.values(m).flat()))}
                             {mesesDelAnio.map(mesNum => {
                               const keyMesFinanza = `${anio}-${mesNum}`;
                               const semanasDelMes = historialVisible[anio][mesNum];
@@ -2205,6 +2558,7 @@ export default function DashboardAgrimensura() {
 
                                   {mesFinAbierto && (
                                     <div className="p-3 space-y-3">
+                                      {!buscandoHistorial && renderTotales(Object.values(historialAgrupado[anio][mesNum]).flat(), true)}
                                       {nombresSemanas.map(fechaKey => {
                                         const trabajosDelBloque = semanasDelMes[fechaKey];
                                         const tituloBloque = fechaKey === "anterior" ? "Liquidaciones Anteriores (Sin fecha)" : `Liq. ${new Date(fechaKey).toLocaleDateString("es-AR")}`;
@@ -2235,14 +2589,14 @@ export default function DashboardAgrimensura() {
                                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full lg:w-auto flex-1">
                                                     <div className="bg-[#222] p-3 rounded-lg border border-zinc-800 text-center sm:text-left">
                                                       <span className="text-[10px] font-black tracking-widest text-[#727A4E] block mb-1">SOCIO LEO (SEMANA)</span>
-                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioLeoTotal)}</span></p>
+                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioLeoTotal)}</span>{dolarDe(fechaKey) > 0 && <span className="text-zinc-500"> · US$ {formatearPlata(Math.round(resumenBloque.limpioLeoTotal / dolarDe(fechaKey)))} (a ${formatearPlata(dolarDe(fechaKey))})</span>}</p>
                                                       <p className={`text-sm font-black ${resumenBloque.balanceLeo > 0 ? 'text-red-400' : 'text-[#A4B070]'}`}>
                                                         {resumenBloque.balanceLeo > 0 ? `Transfirió: $${formatearPlata(resumenBloque.balanceLeo)}` : `Recibió: $${formatearPlata(Math.abs(resumenBloque.balanceLeo))}`}
                                                       </p>
                                                     </div>
                                                     <div className="bg-[#222] p-3 rounded-lg border border-zinc-800 text-center sm:text-left">
                                                       <span className="text-[10px] font-black tracking-widest text-[#727A4E] block mb-1">SOCIO BRUNO (SEMANA)</span>
-                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioBrunoTotal)}</span></p>
+                                                      <p className="text-xs text-zinc-400 mb-1">Limpio Gen.: <span className="text-white font-bold">${formatearPlata(resumenBloque.limpioBrunoTotal)}</span>{dolarDe(fechaKey) > 0 && <span className="text-zinc-500"> · US$ {formatearPlata(Math.round(resumenBloque.limpioBrunoTotal / dolarDe(fechaKey)))} (a ${formatearPlata(dolarDe(fechaKey))})</span>}</p>
                                                       <p className={`text-sm font-black ${resumenBloque.balanceBruno > 0 ? 'text-red-400' : 'text-[#A4B070]'}`}>
                                                         {resumenBloque.balanceBruno > 0 ? `Transfirió: $${formatearPlata(resumenBloque.balanceBruno)}` : `Recibió: $${formatearPlata(Math.abs(resumenBloque.balanceBruno))}`}
                                                       </p>
@@ -2271,8 +2625,8 @@ export default function DashboardAgrimensura() {
                                                             <td className="p-3 text-zinc-400">{h.es_gasto_5050 ? `Pagó ${h.encargado}` : h.propietario}</td>
                                                             <td className="p-3 text-zinc-500">{h.es_gasto_5050 ? '-' : h.encargado}</td>
                                                             <td className={`p-3 font-bold ${h.es_gasto_5050 || h.tipo_pago === "gastos" ? 'text-red-400' : 'text-zinc-300'}`}>${formatearPlata(h.es_gasto_5050 ? h.caja : h.tipo_pago === "gastos" ? partes.totalAportes : h.ingreso_total)}</td>
-                                                            <td className="p-3 text-zinc-400">${h.es_gasto_5050 ? '$0' : formatearPlata(partes.limpioLeo)}</td>
-                                                            <td className="p-3 text-zinc-400">${h.es_gasto_5050 ? '$0' : formatearPlata(partes.limpioBruno)}</td>
+                                                            <td className="p-3 text-zinc-400">${formatearPlata(h.es_gasto_5050 ? -Math.round(Number(h.caja) / 2) : partes.limpioLeo)}</td>
+                                                            <td className="p-3 text-zinc-400">${formatearPlata(h.es_gasto_5050 ? -Math.round(Number(h.caja) / 2) : partes.limpioBruno)}</td>
                                                           </tr>
                                                         );
                                                       })}
@@ -2298,6 +2652,155 @@ export default function DashboardAgrimensura() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* PESTAÑA: REVISOR DE PLANOS */}
+      {activeTab === "planos" && (
+        <div className="space-y-6">
+          <div className="bg-[#1A1A1A] p-4 rounded-xl border border-zinc-800">
+            <h2 className="text-lg md:text-xl font-black tracking-widest text-white uppercase mb-4">📐 Revisor de Planos de Mensura</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+              <div>
+                <label className="text-xs uppercase tracking-wider text-zinc-500 font-bold block mb-1">Vincular a expediente (opcional)</label>
+                <select value={expedientePlano} onChange={e => setExpedientePlano(e.target.value)} className="w-full bg-[#111111] border border-zinc-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-[#727A4E]">
+                  <option value="">Sin vincular</option>
+                  {trabajosActivos.map((t: any) => (
+                    <option key={t.id} value={t.id}>{t.tipo ? `${t.tipo} - ${t.propietario}` : t.nombre_expediente}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs uppercase tracking-wider text-zinc-500 font-bold block mb-1">Plano (PDF)</label>
+                <input key={`plano-${claveArchivosPlano}`} type="file" accept="application/pdf" onChange={e => setArchivoPlano(e.target.files?.[0] || null)} className="text-xs text-zinc-400 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#727A4E] file:text-white hover:file:bg-[#8B9461] cursor-pointer w-full"/>
+              </div>
+              <div>
+                <label className="text-xs uppercase tracking-wider text-zinc-500 font-bold block mb-1">Escritura (PDF, opcional)</label>
+                <input key={`escritura-${claveArchivosPlano}`} type="file" accept="application/pdf" onChange={e => setArchivoEscritura(e.target.files?.[0] || null)} className="text-xs text-zinc-400 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-700 file:text-white hover:file:bg-zinc-600 cursor-pointer w-full"/>
+              </div>
+              <div>
+                <label className="text-xs uppercase tracking-wider text-zinc-500 font-bold block mb-1">Set de datos (PDF, opcional)</label>
+                <input key={`set-${claveArchivosPlano}`} type="file" accept="application/pdf" onChange={e => setArchivoSet(e.target.files?.[0] || null)} className="text-xs text-zinc-400 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-700 file:text-white hover:file:bg-zinc-600 cursor-pointer w-full"/>
+              </div>
+              <div>
+                <label className="text-xs uppercase tracking-wider text-zinc-500 font-bold block mb-1">Plano antecedente (PDF, opcional, para VEP)</label>
+                <input key={`antecedente-${claveArchivosPlano}`} type="file" accept="application/pdf" onChange={e => setArchivoAntecedente(e.target.files?.[0] || null)} className="text-xs text-zinc-400 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-700 file:text-white hover:file:bg-zinc-600 cursor-pointer w-full"/>
+              </div>
+              <button onClick={revisarPlano} disabled={revisandoPlano || !archivoPlano} className="md:col-span-2 bg-[#727A4E] hover:bg-[#8B9461] disabled:opacity-50 text-white font-black py-3 px-6 rounded-lg shadow-lg text-sm uppercase tracking-widest">
+                {revisandoPlano ? "Analizando plano..." : "Revisar Plano"}
+              </button>
+            </div>
+            <p className="text-zinc-600 text-[11px] mt-3">Con la escritura y el set de datos (Informe Catastral) el revisor también contrasta nombres, superficies, linderos y nomenclatura contra el documento. En un VEP, con el plano antecedente compara medidas, ángulos, superficie, linderos y calles. Plano, escritura y set: hasta 4 MB entre los tres; antecedente: hasta 15 MB.</p>
+            {revisandoPlano && <p className="text-zinc-500 text-xs mt-3">Puede tardar 2-4 minutos: Claude lee el plano y los documentos completos antes de responder.</p>}
+            {errorPlano && <p className="text-red-400 text-xs font-bold mt-3">{errorPlano}</p>}
+          </div>
+
+          {resultadoPlanoActual && (
+            <div className="bg-[#1A1A1A] p-6 rounded-xl border border-[#727A4E]/40 space-y-6">
+              <div>
+                <h3 className="text-white font-bold uppercase tracking-wider text-sm mb-2">Resultado</h3>
+                <p className="text-zinc-300 text-sm">{resultadoPlanoActual.resumen}</p>
+                {resultadoPlanoActual.documentos && (
+                  <p className="text-zinc-500 text-xs mt-2">
+                    Contrastado con: {[resultadoPlanoActual.documentos.escritura && "escritura", resultadoPlanoActual.documentos.set && "set de datos", resultadoPlanoActual.documentos.antecedente && "plano antecedente"].filter(Boolean).join(", ") || "ningún documento (solo el plano)"}
+                  </p>
+                )}
+                {resultadoPlanoActual.incompleto && (
+                  <p className="text-yellow-400 text-xs font-bold mt-2">⚠️ El análisis se cortó por {resultadoPlanoActual.motivo_corte === "tiempo" ? "tiempo" : "largo"} antes de terminar: estos son los hallazgos que alcanzó a escribir. Volvé a correrlo si falta algo.</p>
+                )}
+              </div>
+
+              {(resultadoPlanoActual.checklist || []).length > 0 && (
+                <div>
+                  <h4 className="text-zinc-400 font-bold uppercase tracking-wider text-xs mb-2">Checklist ({ITEMS_CHECKLIST.length} puntos)</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {resultadoPlanoActual.checklist.map((c: any, i: number) => {
+                      const meta = ITEMS_CHECKLIST.find((it) => it.id === c.id);
+                      const icono = c.estado === "ok" ? "✅" : c.estado === "advertencia" ? "⚠️" : c.estado === "error" ? "❌" : "➖";
+                      const color = c.estado === "ok" ? "text-emerald-400" : c.estado === "advertencia" ? "text-yellow-400" : c.estado === "error" ? "text-red-400" : "text-zinc-600";
+                      return (
+                        <div key={i} className="flex gap-2 items-start bg-[#111111] p-2.5 rounded border border-zinc-800">
+                          <span className="shrink-0">{icono}</span>
+                          <div className="min-w-0">
+                            <div className={`text-xs font-bold ${color}`}>{meta?.item || c.id}</div>
+                            {c.comentario && <div className="text-xs text-zinc-500 mt-0.5">{c.comentario}</div>}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <h4 className="text-zinc-400 font-bold uppercase tracking-wider text-xs mb-2">{(resultadoPlanoActual.checklist || []).length > 0 ? "Hallazgos puntuales adicionales" : "Hallazgos"}</h4>
+                {(resultadoPlanoActual.hallazgos || []).length === 0 ? (
+                  <p className="text-emerald-400 text-sm font-bold">✅ Sin hallazgos.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {resultadoPlanoActual.hallazgos.map((h: any, i: number) => {
+                      const nivel = h.severidad || h.confianza;
+                      const color = nivel === "alta" ? "border-red-700/50 bg-red-900/20 text-red-300" : nivel === "media" ? "border-yellow-700/50 bg-yellow-900/20 text-yellow-300" : "border-zinc-700 bg-zinc-800/40 text-zinc-300";
+                      return (
+                        <div key={i} className={`p-3 rounded border ${color}`}>
+                          <div className="text-[10px] uppercase tracking-wider font-bold mb-1 opacity-80">{ETIQUETA_CATEGORIA_PLANO[h.categoria] || h.categoria} {h.confianza ? `· confianza ${h.confianza}` : ""} {h.articulo ? `· ${h.articulo}` : ""} {h.ubicacion ? `· ${h.ubicacion}` : ""}</div>
+                          <div className="text-sm">{h.descripcion}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="bg-[#1A1A1A] rounded-xl border border-zinc-800 overflow-hidden">
+            <h3 className="text-white font-bold uppercase tracking-wider text-sm p-4 border-b border-zinc-800">Historial de revisiones</h3>
+            {revisionesPlanos.length === 0 ? (
+              <p className="text-zinc-500 text-sm p-4">Todavía no se revisó ningún plano.</p>
+            ) : (
+              <div className="divide-y divide-zinc-800">
+                {revisionesPlanos.map((r: any) => {
+                  const expediente = trabajosActivos.find((t: any) => t.id === r.expediente_id) || trabajosFinalizados.find((t: any) => t.id === r.expediente_id);
+                  const checklist = r.resultado?.checklist || [];
+                  const cantOk = checklist.filter((c: any) => c.estado === "ok").length;
+                  const cantError = checklist.filter((c: any) => c.estado === "error").length;
+                  const cantAdvertencia = checklist.filter((c: any) => c.estado === "advertencia").length;
+                  return (
+                    <details key={r.id} className="p-4">
+                      <summary className="cursor-pointer flex flex-wrap items-center gap-2 text-sm text-zinc-300">
+                        <span className="text-zinc-500 text-xs">{new Date(r.creado_en).toLocaleString("es-AR")}</span>
+                        <span className="font-bold text-white">{r.nombre_archivo}</span>
+                        {expediente && <span className="text-[#A4B070] text-xs">({expediente.tipo ? `${expediente.tipo} - ${expediente.propietario}` : expediente.nombre_expediente})</span>}
+                        {checklist.length > 0 && (
+                          <span className="text-xs whitespace-nowrap">✅ {cantOk} · ⚠️ {cantAdvertencia} · ❌ {cantError}</span>
+                        )}
+                        <a href={r.archivo_url} target="_blank" rel="noreferrer" className="text-blue-400 text-xs hover:underline ml-auto">Ver PDF</a>
+                      </summary>
+                      <p className="text-zinc-400 text-xs mt-2">{r.resultado?.resumen}</p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 mt-2">
+                        {checklist.map((c: any, i: number) => {
+                          const meta = ITEMS_CHECKLIST.find((it) => it.id === c.id);
+                          const icono = c.estado === "ok" ? "✅" : c.estado === "advertencia" ? "⚠️" : c.estado === "error" ? "❌" : "➖";
+                          return (
+                            <div key={i} className="text-xs text-zinc-400 flex gap-1.5">
+                              <span className="shrink-0">{icono}</span>
+                              <span>{meta?.item || c.id}{c.comentario ? ` — ${c.comentario}` : ""}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="space-y-2 mt-3">
+                        {(r.resultado?.hallazgos || []).map((h: any, i: number) => (
+                          <div key={i} className="text-xs text-zinc-400">• [{ETIQUETA_CATEGORIA_PLANO[h.categoria] || h.categoria}{h.confianza ? ` · ${h.confianza}` : ""}] {h.descripcion}</div>
+                        ))}
+                      </div>
+                    </details>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
