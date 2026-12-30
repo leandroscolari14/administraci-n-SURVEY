@@ -261,7 +261,8 @@ export default function DashboardAgrimensura() {
     encargado: "Leo",
     ubicacion: "",
     lat: "",
-    lng: ""
+    lng: "",
+    referido: ""
   });
   const [sugerenciasDireccion, setSugerenciasDireccion] = useState<any[]>([]);
   const [buscandoDireccion, setBuscandoDireccion] = useState(false);
@@ -690,6 +691,7 @@ export default function DashboardAgrimensura() {
       estado_detalle: nuevoTrabajo.estado,
       color_alerta: nuevoTrabajo.color,
       encargado: nuevoTrabajo.encargado,
+      referido: nuevoTrabajo.referido.trim() || null,
       finalizado: false
     };
 
@@ -706,7 +708,7 @@ export default function DashboardAgrimensura() {
       if (error) { alert(`Error al guardar: ${error.message}`); return; }
     }
     
-    setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: miEncargado, ubicacion: "", lat: "", lng: "" });
+    setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: miEncargado, ubicacion: "", lat: "", lng: "", referido: "" });
     setPartidaInput("");
     setErrorPartida("");
     cargarDatos();
@@ -722,7 +724,8 @@ export default function DashboardAgrimensura() {
       encargado: t.encargado || "Leo",
       ubicacion: t.ubicacion || "",
       lat: t.lat ? String(t.lat) : "",
-      lng: t.lng ? String(t.lng) : ""
+      lng: t.lng ? String(t.lng) : "",
+      referido: t.referido || ""
     });
     if (t.encargado === "Leo") setLeoAbierto(true);
     if (t.encargado === "Bruno") setBrunoAbierto(true);
@@ -796,6 +799,7 @@ export default function DashboardAgrimensura() {
       propietario: trabajoEditandoDash.propietario,
       nombre_expediente: `${trabajoEditandoDash.tipo} - ${trabajoEditandoDash.propietario}`,
       encargado: trabajoEditandoDash.encargado,
+      referido: (trabajoEditandoDash.referido || "").trim() || null,
       fecha_finalizacion: trabajoEditandoDash.fecha_finalizacion,
       ubicacion: (trabajoEditandoDash.ubicacion || "").trim() || null,
       lat: aNumeroONull(trabajoEditandoDash.lat),
@@ -1440,6 +1444,31 @@ export default function DashboardAgrimensura() {
     ])).filter(Boolean).sort();
   }, [trabajosFinalizados]);
 
+  // Quién encargó los trabajos, para los presentes de fin de año. Respeta los filtros del dashboard;
+  // los expedientes en curso se suman solo con el año "Todos" o el actual. Mayúsculas y acentos no separan nombres.
+  const rankingReferidos = useMemo(() => {
+    const incluyeEnCurso = filtroAnioDashboard === "Todos" || filtroAnioDashboard === String(new Date().getFullYear());
+    const palabras = normalizarTexto(busquedaDashboard).split(/\s+/).filter(Boolean);
+    const enCurso = !incluyeEnCurso ? [] : trabajosActivos.filter((t: any) =>
+      (filtroSocioDashboard === "Todos" || t.encargado === filtroSocioDashboard) &&
+      (filtroTipoDashboard === "Todos" || (t.tipo && t.tipo.trim().toUpperCase() === filtroTipoDashboard.toUpperCase())) &&
+      palabras.every(p => normalizarTexto(t.propietario || t.nombre_expediente || '').includes(p))
+    );
+    const grupos = new Map<string, { nombre: string; trabajos: any[] }>();
+    [...listaTrabajosParaDashboard, ...enCurso].forEach((t: any) => {
+      const nombre = (t.referido || "").trim().replace(/\s+/g, " ");
+      if (!nombre) return;
+      const clave = normalizarTexto(nombre);
+      if (!grupos.has(clave)) grupos.set(clave, { nombre, trabajos: [] });
+      grupos.get(clave)!.trabajos.push(t);
+    });
+    return Array.from(grupos.values()).sort((a, b) => b.trabajos.length - a.trabajos.length || a.nombre.localeCompare(b.nombre));
+  }, [listaTrabajosParaDashboard, trabajosActivos, filtroAnioDashboard, filtroSocioDashboard, filtroTipoDashboard, busquedaDashboard]);
+
+  const referidosCargados = Array.from(new Set(
+    [...trabajosActivos, ...trabajosFinalizados].map((t: any) => (t.referido || "").trim()).filter(Boolean)
+  )).sort((a, b) => a.localeCompare(b));
+
   const obtenerColorPin = (tipo: string) => {
     const tp = (tipo || "").trim().toUpperCase();
     if (tp.includes("VEP")) return "#3b82f6";
@@ -1835,6 +1864,26 @@ export default function DashboardAgrimensura() {
             </div>
           </div>
 
+          <div className="bg-[#1A1A1A] p-4 md:p-6 rounded-xl border border-zinc-800 shadow-lg">
+            <h3 className="font-bold text-white tracking-widest uppercase text-sm">🎁 Referidos</h3>
+            <p className="text-xs text-zinc-400 mb-4">Quién nos encargó trabajos, según los filtros de arriba.</p>
+            {rankingReferidos.length === 0 ? (
+              <p className="p-6 text-center text-zinc-500 font-bold tracking-widest uppercase text-xs bg-[#222] rounded-lg">Todavía no hay referidos cargados en este período</p>
+            ) : (
+              <div className="divide-y divide-zinc-800 max-h-96 overflow-y-auto">
+                {rankingReferidos.map(r => (
+                  <div key={r.nombre} className="flex items-start gap-3 py-2">
+                    <span className="text-lg font-black text-[#A4B070] w-8 text-right shrink-0">{r.trabajos.length}</span>
+                    <div className="min-w-0">
+                      <span className="font-bold text-white text-sm block">{r.nombre}</span>
+                      <span className="text-xs text-zinc-500">{r.trabajos.map((t: any) => `${t.tipo || '-'} ${t.propietario || t.nombre_expediente || ''}`).join(' · ')}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="bg-[#1A1A1A] p-6 rounded-xl border border-zinc-800 shadow-lg">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-2">
               <div>
@@ -1956,6 +2005,10 @@ export default function DashboardAgrimensura() {
         </div>
       )}
 
+      <datalist id="lista-referidos">
+        {referidosCargados.map(r => <option key={r} value={r} />)}
+      </datalist>
+
       {/* VENTANA: N° DE EXPEDIENTE */}
       {pidiendoNroExpediente && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
@@ -1988,6 +2041,11 @@ export default function DashboardAgrimensura() {
             <div>
               <label className="text-[10px] uppercase font-bold text-[#727A4E] block mb-1">Propietario</label>
               <input type="text" className="w-full bg-[#222] border border-zinc-700 text-white p-2 rounded text-xs" value={trabajoEditandoDash.propietario || ""} onChange={e => setTrabajoEditandoDash({...trabajoEditandoDash, propietario: e.target.value})} required />
+            </div>
+
+            <div>
+              <label className="text-[10px] uppercase font-bold text-[#727A4E] block mb-1">Referido (quién lo encargó)</label>
+              <input type="text" list="lista-referidos" className="w-full bg-[#222] border border-zinc-700 text-white p-2 rounded text-xs" value={trabajoEditandoDash.referido || ""} onChange={e => setTrabajoEditandoDash({...trabajoEditandoDash, referido: e.target.value})} />
             </div>
 
             <div>
@@ -2118,7 +2176,11 @@ export default function DashboardAgrimensura() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="text-xs uppercase tracking-wider font-bold text-[#727A4E]">Referido (quién lo encargó)</label>
+                    <input list="lista-referidos" className="w-full border-b-2 border-zinc-700 bg-[#222222] text-white p-3 rounded focus:outline-none focus:border-[#727A4E]" value={nuevoTrabajo.referido} onChange={e => setNuevoTrabajo({...nuevoTrabajo, referido: e.target.value})} placeholder="Ej: Inmobiliaria Lopez"/>
+                  </div>
                   <div>
                     <label className="text-xs uppercase tracking-wider font-bold text-[#727A4E]">Notas / Estado (Opcional)</label>
                     <input ref={notasInputRef} className="w-full border-b-2 border-zinc-700 bg-[#222222] text-white p-3 rounded focus:outline-none focus:border-[#727A4E]" value={nuevoTrabajo.estado} onChange={e => setNuevoTrabajo({...nuevoTrabajo, estado: e.target.value})} placeholder="Ej: Esperando firma"/>
@@ -2184,7 +2246,7 @@ export default function DashboardAgrimensura() {
                 </div>
 
                 <div className="flex justify-end gap-2 mt-2">
-                  {editandoTrabajoId && <button type="button" onClick={() => {setEditandoTrabajoId(null); setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: miEncargado, ubicacion: "", lat: "", lng: "" }); setPartidaInput(""); setErrorPartida("");}} className="px-6 py-3 rounded-md font-bold tracking-widest text-zinc-300 bg-zinc-800 hover:bg-zinc-700 uppercase text-xs">Cancelar</button>}
+                  {editandoTrabajoId && <button type="button" onClick={() => {setEditandoTrabajoId(null); setNuevoTrabajo({ tipo: "", propietario: "", estado: "", color: "verde", encargado: miEncargado, ubicacion: "", lat: "", lng: "", referido: "" }); setPartidaInput(""); setErrorPartida("");}} className="px-6 py-3 rounded-md font-bold tracking-widest text-zinc-300 bg-zinc-800 hover:bg-zinc-700 uppercase text-xs">Cancelar</button>}
                   <button type="submit" className={`px-8 py-3 rounded-md font-bold tracking-widest text-white uppercase text-xs transition-colors ${editandoTrabajoId ? 'bg-orange-600 hover:bg-orange-500' : 'bg-[#727A4E] hover:bg-[#8B9461]'}`}>{editandoTrabajoId ? "Guardar Cambios" : "Agregar Expediente"}</button>
                 </div>
               </form>
