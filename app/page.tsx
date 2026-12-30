@@ -205,6 +205,7 @@ export default function DashboardAgrimensura() {
   const [activeTab, setActiveTab] = useState("trabajos");
   const [subTabTrabajos, setSubTabTrabajos] = useState("activos");
   const [subTabFinanzas, setSubTabFinanzas] = useState("actual");
+  const [subTabDashboard, setSubTabDashboard] = useState("expedientes");
   
   const [leoAbierto, setLeoAbierto] = useState(false);
   const [brunoAbierto, setBrunoAbierto] = useState(false);
@@ -294,6 +295,16 @@ export default function DashboardAgrimensura() {
   const [filtroSocioDashboard, setFiltroSocioDashboard] = useState("Todos");
   const [filtroTipoDashboard, setFiltroTipoDashboard] = useState("Todos");
   const [busquedaDashboard, setBusquedaDashboard] = useState("");
+  // Carga rápida de referidos: tabla para completarlos de a muchos sin abrir cada expediente.
+  const [cargaReferidosAbierta, setCargaReferidosAbierta] = useState(false);
+  const [anioCargaReferidos, setAnioCargaReferidos] = useState(String(new Date().getFullYear()));
+  const [busquedaCargaReferidos, setBusquedaCargaReferidos] = useState("");
+  const [soloSinReferido, setSoloSinReferido] = useState(true);
+  // Vacío = los de quien tiene la sesión iniciada.
+  const [socioCargaReferidos, setSocioCargaReferidos] = useState("");
+  // Los completados en esta sesión siguen a la vista aunque se filtre por "solo sin referido".
+  const [referidosTocados, setReferidosTocados] = useState<string[]>([]);
+  const [referidoGuardado, setReferidoGuardado] = useState<string | null>(null);
   const estabaBuscandoRef = useRef(false);
   const [busquedaHistorial, setBusquedaHistorial] = useState("");
   // Cotización del dólar blue (por día) e inflación (por mes), para ver el historial ajustado.
@@ -1497,6 +1508,42 @@ export default function DashboardAgrimensura() {
     )).filter(n => !oficinaPorContacto.has(normalizarTexto(n))).map(nombre => ({ nombre, oficina: "" }))
   ].sort((a, b) => a.nombre.localeCompare(b.nombre));
 
+  // Los finalizados cuentan por año de finalización; los que siguen en curso, en el año actual.
+  const trabajosParaCargarReferidos = !cargaReferidosAbierta ? [] : [
+    ...(anioCargaReferidos === String(new Date().getFullYear()) ? trabajosActivos : []),
+    ...trabajosFinalizados.filter((t: any) => (t.fecha_finalizacion || "").startsWith(anioCargaReferidos))
+  ].filter((t: any) =>
+    (socioCargaReferidos === "Todos" || t.encargado === (socioCargaReferidos || miEncargado)) &&
+    (!soloSinReferido || !(t.referido || "").trim() || referidosTocados.includes(t.id)) &&
+    normalizarTexto(busquedaCargaReferidos).split(/\s+/).filter(Boolean)
+      .every(p => normalizarTexto(`${t.tipo || ''} ${t.propietario || t.nombre_expediente || ''}`).includes(p))
+  ).sort((a: any, b: any) => (a.propietario || a.nombre_expediente || "").localeCompare(b.propietario || b.nombre_expediente || ""));
+
+  // Se guarda al salir de cualquiera de los dos campos de la fila.
+  const guardarReferidoRapido = async (t: any, fila: HTMLElement) => {
+    const campoReferido = fila.querySelector<HTMLInputElement>('input[name="referido"]')!;
+    const campoInmobiliaria = fila.querySelector<HTMLInputElement>('input[name="inmobiliaria"]')!;
+    const referido = campoReferido.value.trim();
+    if (referido !== (t.referido || "").trim()) {
+      campoInmobiliaria.value = inmobiliariaAlCambiarReferido(t.referido || "", referido, campoInmobiliaria.value);
+    }
+    const cambios = { referido: referido || null, referido_inmobiliaria: campoInmobiliaria.value.trim() || null };
+    if (cambios.referido === (t.referido || null) && cambios.referido_inmobiliaria === (t.referido_inmobiliaria || null)) return;
+    setReferidosTocados(prev => prev.includes(t.id) ? prev : [...prev, t.id]);
+    const { error } = await supabase.from("trabajos_curso").update(cambios).eq("id", t.id);
+    if (error) { alert(`No se pudo guardar el referido: ${error.message}`); return; }
+    const aplicar = (lista: any[]) => lista.map(x => x.id === t.id ? { ...x, ...cambios } : x);
+    setTrabajosActivos(aplicar);
+    setTrabajosFinalizados(aplicar);
+    setReferidoGuardado(t.id);
+  };
+
+  const totalConReferido = rankingReferidos.reduce((n, r) => n + r.trabajos.length, 0);
+  const referidosPorInmobiliaria = Array.from(rankingReferidos.flatMap(r => r.trabajos).reduce((m: Map<string, number>, t: any) => {
+    const clave = inmobiliariaDe(t) || "Sin inmobiliaria";
+    return m.set(clave, (m.get(clave) || 0) + 1);
+  }, new Map<string, number>())).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
   const obtenerColorPin = (tipo: string) => {
     const tp = (tipo || "").trim().toUpperCase();
     if (tp.includes("VEP")) return "#3b82f6";
@@ -1573,6 +1620,8 @@ export default function DashboardAgrimensura() {
         markersLayerRef.current = L.layerGroup().addTo(map);
       }
 
+      mapInstanceRef.current.invalidateSize();
+
       if (markersLayerRef.current) {
         markersLayerRef.current.clearLayers();
         mapMarkersMapRef.current.clear();
@@ -1619,7 +1668,7 @@ export default function DashboardAgrimensura() {
     } else {
       initOrUpdateMap();
     }
-  }, [activeTab, listaTrabajosParaDashboard]);
+  }, [activeTab, listaTrabajosParaDashboard, subTabDashboard]);
 
   // Mediciones pendientes: trabajos en curso sin la etapa "Medido".
   const tienePin = (t: any) => Number.isFinite(parseFloat(t.lat)) && Number.isFinite(parseFloat(t.lng));
@@ -1884,6 +1933,105 @@ export default function DashboardAgrimensura() {
             </div>
           </div>
           
+          <div className="flex gap-2 bg-[#1A1A1A] p-2 rounded-lg border border-zinc-800 w-full md:w-fit">
+            <button onClick={() => setSubTabDashboard("expedientes")} className={`flex-1 md:flex-none font-bold tracking-widest uppercase text-xs md:text-sm px-4 py-2 rounded transition-colors ${subTabDashboard === "expedientes" ? "bg-[#727A4E] text-white" : "text-zinc-500 hover:bg-zinc-800"}`}>📋 Expedientes</button>
+            <button onClick={() => setSubTabDashboard("referidos")} className={`flex-1 md:flex-none font-bold tracking-widest uppercase text-xs md:text-sm px-4 py-2 rounded transition-colors ${subTabDashboard === "referidos" ? "bg-[#727A4E] text-white" : "text-zinc-500 hover:bg-zinc-800"}`}>🎁 Referidos</button>
+          </div>
+
+          {subTabDashboard === "referidos" && (
+          <div className="space-y-6">
+          {referidosPorInmobiliaria.length > 0 && (
+            <div className="bg-[#1A1A1A] p-4 md:p-6 rounded-xl border border-zinc-800 shadow-lg">
+              <h3 className="font-bold text-white tracking-widest uppercase text-sm">🏢 Trabajos por inmobiliaria</h3>
+              <p className="text-xs text-zinc-400 mb-4">Tocá una barra para ver solo esa inmobiliaria.</p>
+              {referidosPorInmobiliaria.map(([nombre, cantidad]) => (
+                <button type="button" key={nombre} disabled={nombre === "Sin inmobiliaria"}
+                  onClick={() => setFiltroInmobiliariaDashboard(filtroInmobiliariaDashboard === nombre ? "Todas" : nombre)}
+                  title={`${nombre}: ${cantidad} de ${totalConReferido}`}
+                  className="w-full grid grid-cols-[9rem_1fr_5rem] md:grid-cols-[14rem_1fr_6rem] items-center gap-3 py-1.5 text-left rounded enabled:hover:bg-[#222] enabled:cursor-pointer">
+                  <span className="text-xs font-bold text-zinc-300 truncate">{nombre}</span>
+                  <span className="h-4 rounded-r bg-[#727A4E]" style={{ width: `${(cantidad / referidosPorInmobiliaria[0][1]) * 100}%` }}></span>
+                  <span className="text-xs font-black text-white">{cantidad} <span className="text-zinc-500 font-bold">({Math.round((cantidad / totalConReferido) * 100)}%)</span></span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="bg-[#1A1A1A] p-4 md:p-6 rounded-xl border border-zinc-800 shadow-lg">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
+              <div>
+                <h3 className="font-bold text-white tracking-widest uppercase text-sm">🎁 Referidos</h3>
+                <p className="text-xs text-zinc-400">Quién nos encargó trabajos, según los filtros de arriba. {totalConReferido} expedientes con referido.</p>
+              </div>
+              <button type="button" onClick={() => { setCargaReferidosAbierta(!cargaReferidosAbierta); setReferidosTocados([]); }}
+                className="px-4 py-2 rounded text-[10px] md:text-xs font-bold uppercase tracking-wider text-white bg-[#727A4E] hover:bg-[#8B9461]">
+                {cargaReferidosAbierta ? "Cerrar carga" : "✏️ Cargar referidos"}
+              </button>
+            </div>
+
+            {cargaReferidosAbierta && (
+              <div className="mb-6 border border-zinc-700 rounded-lg p-3 bg-[#161616]">
+                <div className="flex flex-wrap items-center gap-3 mb-3">
+                  <select value={anioCargaReferidos} onChange={e => setAnioCargaReferidos(e.target.value)}
+                    className="bg-[#222] border border-zinc-700 text-white p-2 rounded text-xs font-bold cursor-pointer">
+                    {Array.from(new Set([String(new Date().getFullYear()), ...anosDisponibles as string[]])).sort().reverse().map(a => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                  <select value={socioCargaReferidos || miEncargado} onChange={e => setSocioCargaReferidos(e.target.value)}
+                    className="bg-[#222] border border-zinc-700 text-white p-2 rounded text-xs font-bold cursor-pointer">
+                    <option value="Leo">Leo</option>
+                    <option value="Bruno">Bruno</option>
+                    <option value="Todos">Todos</option>
+                  </select>
+                  <input type="text" placeholder="Buscar propietario o tipo" value={busquedaCargaReferidos} onChange={e => setBusquedaCargaReferidos(e.target.value)}
+                    className="bg-[#222] border border-zinc-700 text-white p-2 rounded text-xs flex-1 min-w-[12rem] focus:outline-none focus:border-[#727A4E]" />
+                  <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                    <input type="checkbox" checked={soloSinReferido} onChange={e => setSoloSinReferido(e.target.checked)} />
+                    Solo sin referido
+                  </label>
+                  <span className="text-xs text-zinc-500 font-bold">{trabajosParaCargarReferidos.length} expedientes</span>
+                </div>
+                <p className="text-[11px] text-zinc-500 mb-2">Se guarda solo al pasar al campo siguiente (Tab o clic afuera).</p>
+                <div className="max-h-[28rem] overflow-y-auto divide-y divide-zinc-800">
+                  {trabajosParaCargarReferidos.map((t: any) => (
+                    <div key={t.id} className="grid grid-cols-1 md:grid-cols-[1fr_14rem_12rem_1.5rem] gap-2 items-center py-2">
+                      <div className="min-w-0 text-xs">
+                        <span className="font-black text-[#A4B070]">{t.tipo || '-'}</span>{" "}
+                        <span className="font-bold text-zinc-200">{t.propietario || t.nombre_expediente}</span>
+                        <span className="text-zinc-500"> · {t.encargado}{t.finalizado ? "" : " · en curso"}</span>
+                      </div>
+                      <input name="referido" list="lista-referidos" defaultValue={t.referido || ""} placeholder="Referido"
+                        onBlur={e => guardarReferidoRapido(t, e.target.parentElement!)}
+                        className="bg-[#222] border border-zinc-700 text-white p-2 rounded text-xs focus:outline-none focus:border-[#727A4E]" />
+                      <input name="inmobiliaria" list="lista-inmobiliarias" defaultValue={inmobiliariaDe(t)} placeholder="Inmobiliaria"
+                        onBlur={e => guardarReferidoRapido(t, e.target.parentElement!)}
+                        className="bg-[#222] border border-zinc-700 text-white p-2 rounded text-xs focus:outline-none focus:border-[#727A4E]" />
+                      <span className="text-emerald-400 text-sm">{referidoGuardado === t.id ? "✓" : ""}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {rankingReferidos.length === 0 ? (
+              <p className="p-6 text-center text-zinc-500 font-bold tracking-widest uppercase text-xs bg-[#222] rounded-lg">Todavía no hay referidos cargados en este período</p>
+            ) : (
+              <div className="divide-y divide-zinc-800 max-h-96 overflow-y-auto">
+                {rankingReferidos.map(r => (
+                  <div key={r.nombre} className="flex items-start gap-3 py-2">
+                    <span className="text-lg font-black text-[#A4B070] w-8 text-right shrink-0">{r.trabajos.length}</span>
+                    <div className="min-w-0 flex-1">
+                      <span className="font-bold text-white text-sm block">{r.nombre} <span className="text-[10px] text-zinc-500 uppercase tracking-wider">{inmobiliariaDe(r.trabajos[0])}</span></span>
+                      <div className="h-2 my-1 rounded-r bg-[#727A4E]" style={{ width: `${(r.trabajos.length / rankingReferidos[0].trabajos.length) * 100}%` }}></div>
+                      <span className="text-xs text-zinc-500">{r.trabajos.map((t: any) => `${t.tipo || '-'} ${t.propietario || t.nombre_expediente || ''}`).join(' · ')}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          </div>
+          )}
+
+          <div className={subTabDashboard === "expedientes" ? "space-y-6" : "hidden"}>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="bg-[#1A1A1A] p-6 rounded-xl border border-zinc-800 text-center shadow-lg">
               <span className="text-xs font-bold uppercase tracking-wider text-[#727A4E] block mb-2">Total Expedientes Filtrados</span>
@@ -1901,26 +2049,6 @@ export default function DashboardAgrimensura() {
               <span className="text-4xl md:text-5xl font-black text-[#A4B070]">{cantBrunoDash}</span>
               <span className="text-xs text-zinc-500 block mt-1">{totalTrabajosDash > 0 ? Math.round((cantBrunoDash / totalTrabajosDash) * 100) : 0}% del total</span>
             </div>
-          </div>
-
-          <div className="bg-[#1A1A1A] p-4 md:p-6 rounded-xl border border-zinc-800 shadow-lg">
-            <h3 className="font-bold text-white tracking-widest uppercase text-sm">🎁 Referidos</h3>
-            <p className="text-xs text-zinc-400 mb-4">Quién nos encargó trabajos, según los filtros de arriba.</p>
-            {rankingReferidos.length === 0 ? (
-              <p className="p-6 text-center text-zinc-500 font-bold tracking-widest uppercase text-xs bg-[#222] rounded-lg">Todavía no hay referidos cargados en este período</p>
-            ) : (
-              <div className="divide-y divide-zinc-800 max-h-96 overflow-y-auto">
-                {rankingReferidos.map(r => (
-                  <div key={r.nombre} className="flex items-start gap-3 py-2">
-                    <span className="text-lg font-black text-[#A4B070] w-8 text-right shrink-0">{r.trabajos.length}</span>
-                    <div className="min-w-0">
-                      <span className="font-bold text-white text-sm block">{r.nombre} <span className="text-[10px] text-zinc-500 uppercase tracking-wider">{inmobiliariaDe(r.trabajos[0])}</span></span>
-                      <span className="text-xs text-zinc-500">{r.trabajos.map((t: any) => `${t.tipo || '-'} ${t.propietario || t.nombre_expediente || ''}`).join(' · ')}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
           <div className="bg-[#1A1A1A] p-6 rounded-xl border border-zinc-800 shadow-lg">
@@ -2040,6 +2168,7 @@ export default function DashboardAgrimensura() {
                 })}
               </div>
             )}
+          </div>
           </div>
         </div>
       )}
